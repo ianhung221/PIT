@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeBlockade,stepBlockade,blockadeControl,waitForBlockadeRetry,controlsDeparture,containmentPose} from '../lib/supportContainment.ts';
+import {makeBlockade,stepBlockade,blockadeControl,waitForBlockadeRetry,controlsDeparture,containmentPose,missBlockade} from '../lib/supportContainment.ts';
 import {RAPIER,physicalWorld,physicsSnapshot} from './helpers/vehicle-world.mjs';
 import {installNetwork} from './helpers/network-world.mjs';
 import {driveVehicleTarget} from '../lib/vehicleDriver.ts';
@@ -15,6 +15,40 @@ import {carBox,drivingFootprintOnRoad,localIncidentFootprintClear} from '../lib/
 const network={version:1,seed:'CONTAIN',code:'NET1:CONTAIN',nodes:[{id:'a',x:0,z:100,radius:16},{id:'b',x:0,z:-300,radius:16}],edges:[{id:'ab',a:'a',b:'b',length:400,width:16,biome:'country'}],objects:[],towns:[],bounds:{minX:-100,maxX:100,minZ:-350,maxZ:150},spawn:{edge:'ab',from:'a',distance:50}};
 const road={network,segments:[],seed:'CONTAIN',code:'NET1:CONTAIN'};
 const car=(x,z)=>({x,z,yaw:0,speed:0,lateralSpeed:0});
+
+test('a close support yields once, stops for moving traffic, and clears on cancellation',()=>{
+ const map=generateNetwork('BATCH3-HIGHWAY');
+ const localRoad={network:map,segments:[],seed:map.seed,code:map.code};
+ const suspect={...car(-932.49945,-114.26976),yaw:1.17937,model:'suspect'};
+ const player={...car(-937.71735,-118.64134),yaw:1.16847,model:'patrol'};
+ const peer={...car(-915.28998,-121.51476),yaw:1.06575,model:'patrol'};
+ const support={...car(-915.8894,-125.49206),yaw:-2.60843,model:'suv'};
+ const state=makeBlockade();
+ Object.assign(state,{phase:'approaching',anchor:{...suspect,index:1,side:-3.1475,front:5.288,rear:5.349},frontUnit:1,maneuverAttempts:[2,0]});
+ const neighbors=[player,suspect,peer];
+ assert.equal(blockadeControl(state,1,support,suspect,neighbors,localRoad,1/60,1).speed,-.8);
+ const moving=[player,suspect,{...peer,speed:1}];
+ assert.equal(blockadeControl(state,1,support,suspect,moving,localRoad,1/60,1).speed,0);
+ assert.equal(state.yieldMove,undefined);
+ missBlockade(state,'cancel');
+ assert.equal(state.yieldAttempted,false);
+});
+
+test('5CB4 player blocks forward with actual chassis; a distant side car does not',()=>{
+ const map=generateNetwork('NET1:PIT-20261124-5CB4');
+ const road={network:map,segments:[],seed:map.seed,code:map.code};
+ const suspect={...car(749.9752807617188,-2.2051899433135986),yaw:1.0017436148};
+ const player={...car(746.6065673828125,-3.065248489379883),yaw:-2.9703185755,model:'patrol'};
+ const supports=[car(755,-3),car(759,3.6)];
+ const assess=(p)=>{
+  const state=makeBlockade();
+  stepBlockade(state,{road,index:0,suspect,player:p,supports,dt:1});
+  return state.playerCovered;
+ };
+ assert.deepEqual(assess(player),[true,false]);
+ assert.deepEqual(assess({...player,x:player.x+20}),[false,false]);
+ assert.deepEqual(assess({...player,speed:2}),[false,false]);
+});
 
 test('7286: approaching from the adjacent road reaches a usable parking position',async t=>{
  await RAPIER.init();
@@ -148,7 +182,10 @@ test('849B: the free support parks at the opposite end of a rotated target',asyn
    stepBlockade(turned,{...input,suspect:{...suspect,yaw:suspect.yaw+.6},player:physicsSnapshot(playerCar)});
    assert.equal(turned.phase,'missed');
    stepBlockade(state,{...input,player:{...car(0,0),...point(40)}});
-   assert.equal(state.phase,'missed');
+   assert.equal(state.playerCovered[playerEnd===1?0:1],false);
+   assert.ok(state.settled[0]>.8,'the unit keeps its existing position');
+   for(let frame=0;frame<40;frame++)stepBlockade(state,{...input,player:{...car(0,0),...point(40)}});
+   assert.notEqual(state.phase,'holding','a vacant direction is not reported as fully held');
   }finally{sim.dispose();}
  }
 });

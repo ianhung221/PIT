@@ -11,6 +11,26 @@ const road = { seed: "BLOCK", code: "BLOCK", segments: Array.from({length: 5}, (
 const car = (x, forward, speed = 0, yaw = 0) => ({ x, z: -72 - forward, yaw, speed, lateralSpeed: 0 });
 const base = () => ({ road, index: 1, suspect: car(0, 0), supports: [car(3, -18), car(-2, -32)], player: car(-3, -45), dt: 1 / 60 });
 
+test("rear unit holds its validated parking goal while the front unit rechecks space", () => {
+  const input = base(), state = makeBlockade();
+  stepBlockade(state, {...input, dt: 1});
+  const parked = car(0, -5.25);
+  state.frontUnit = 0;
+  state.stages = [1, 0];
+  state.parkingGoal = [null, {...parked}];
+  const control = blockadeControl(state, 1, parked, input.suspect, [input.suspect], {...road, network: {}}, input.dt, 1);
+  assert.equal(control.arrived, true);
+  assert.equal(control.speed, 0);
+});
+
+test("radio identifies a unit waiting for space before any retry", () => {
+  const state = makeBlockade();
+  state.phase = "approaching";
+  state.available = [true, true];
+  state.occupiedAt = [[{ x: 0, z: 0, yaw: 0 }], null];
+  assert.deepEqual(blockadeFeedback(state), { phase: "executing", message: "02 等待補位空間，指令仍有效" });
+});
+
 test("Q4 stays armed at speed and engages after slowdown without another command or PIT flag", () => {
   const state = makeBlockade(), input = base();
   input.suspect.speed = 24;

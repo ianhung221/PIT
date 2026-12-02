@@ -1,9 +1,9 @@
 import type { CarSnapshot, GeneratedRoad, RadioFeedback } from "../types/game.ts";
-import { SUSPECT, VEHICLES } from "./gameConfig.ts";
+import { SUSPECT, VEHICLES, vehicleColliderStrips } from "./gameConfig.ts";
 import { normalizeAngle } from "./gameRules.ts";
 import { closestRoadSegment } from "./proceduralMap.ts";
 import {locateRoad,locationSegment} from './roadLocation.ts';
-import {boxesOverlap,carBox,drivingFootprintOnRoad,nearbyDrivingObjects,observeDriving,localIncidentFootprintClear} from './drivingObservation.ts';
+import {boxesOverlap,carBox,drivingPoint,drivingFootprintOnRoad,nearbyDrivingObjects,observeDriving,localIncidentFootprintClear} from './drivingObservation.ts';
 import {networkIndex} from './roadNetwork.ts';
 import {parkingRecoveryClear,parkingRecoveryControl} from './parkingRecovery.ts';
 import type {DrivingCar} from './drivingObservation.ts';
@@ -47,6 +47,8 @@ export interface BlockadeState {
   parkingRecovery?:{phase:'shift'|'align';sideSign:number;elapsed:number;checkIn:number;clear:boolean};
   shoulderRecovery?:{x:number;z:number;elapsed:number};
   shoulderAttempts?:number;
+  yieldMove?:{unit:0|1; start:Point; elapsed:number};
+  yieldAttempted?:boolean;
 }
 export const makeBlockade = (): BlockadeState => ({ phase: "waiting", elapsed: 0, slowFor: 0, fastFor: 0, reason: "", anchor: null, stages: [0, 0], settled: [0, 0], blockedFor: [0, 0],frontUnit:0,available:[true,true],playerCovered:[false,false] });
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -65,10 +67,20 @@ function extent(yaw: number, length: number, width: number) {
     forward: Math.abs(Math.cos(yaw)) * length / 2 + Math.abs(Math.sin(yaw)) * width / 2 };
 }
 function playerCoverage(suspect:CarSnapshot,player:CarSnapshot,yaw:number):[boolean,boolean]{
-  const p=blockadeLocal({...suspect,yaw},player),box=carBox(player);
-  const minimum=extent(player.yaw-yaw,box.halfZ*2,box.halfX*2).forward+extent(suspect.yaw-yaw,SUSPECT.length,SUSPECT.width).forward;
-  const aligned=planar(player)<.65&&Math.abs(p.side)<box.halfZ+SUSPECT.width/2&&controlsDeparture(player,suspect);
-  return [aligned&&p.forward-minimum>=0&&p.forward-minimum<1.5,aligned&&-p.forward-minimum>=0&&-p.forward-minimum<1.5];
+  if(planar(player)>=.65)return [false,false];
+  const model=(player as DrivingCar).model??'patrol';
+  const boxes=(car:CarSnapshot,kind:typeof model)=>vehicleColliderStrips(kind).map(strip=>({
+    ...drivingPoint(car,0,-strip.z),yaw:car.yaw,halfX:strip.halfWidth,halfZ:strip.halfLength,
+  }));
+  const playerBoxes=boxes(player,model);
+  const targetBoxes=boxes(suspect,'suspect');
+  if(playerBoxes.some(p=>targetBoxes.some(s=>boxesOverlap(p,s))))return [false,false];
+  const local=blockadeLocal({...suspect,yaw},player);
+  const blocked=(direction:number)=>targetBoxes.some(target=>{
+    const swept={...target,...drivingPoint(target,0,direction*2),halfZ:target.halfZ+2};
+    return playerBoxes.some(box=>boxesOverlap(box,swept));
+  });
+  return [local.forward>0&&blocked(1),local.forward<0&&blocked(-1)];
 }
 
 // One geometric standard for radio arrival and mission victory, regardless of Q4.
@@ -145,6 +157,7 @@ export function missBlockade(state: BlockadeState, reason: string) {
   state.phase = "missed"; state.elapsed = 0; state.slowFor = 0; state.fastFor = 0;
   state.anchor = null; state.settled = [0, 0]; state.reason = reason;
   state.maneuvers=[null,null];state.planning=[false,false];state.approachProgress=[null,null];state.parkingGoal=[null,null];searches.delete(state);
+  state.yieldMove=undefined;state.yieldAttempted=false;
 }
 /** A nearby unit should hold position during a brief replan around a slow
  * target, instead of following a road loop away from the incident. */
@@ -233,13 +246,37 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
     state.frontDistance=distance;state.advancingFor=.8;
   }else state.advancingFor=Math.max(0,(state.advancingFor??0)-dt);
   const previousPlayer=state.playerAtAssignment;
-  if(previousPlayer&&state.maneuverAttempts?.some(n=>n>=2)&&!state.settled.some(t=>t>.8)
-    &&Math.hypot(input.player.x-previousPlayer.x,input.player.z-previousPlayer.z)>4){
-    state.failedParkingGoals=[[],[]];state.maneuverAttempts=[0,0];state.planningSpent=[0,0];
-    missBlockade(state,'玩家已移開，重新確認通道');return;
-  }
   const covered=playerCoverage(suspect,input.player,state.anchor.yaw);
-  if(covered.some((c,i)=>c!==state.playerCovered[i])){missBlockade(state,'玩家守位改變，重新分工');return;}
+  const playerMoved=previousPlayer&&Math.hypot(input.player.x-previousPlayer.x,input.player.z-previousPlayer.z)>4;
+  if(playerMoved||covered.some((value,index)=>value!==state.playerCovered[index])){
+    const changed=covered.some((value,index)=>value!==state.playerCovered[index]);
+    if(changed&&!state.settled.some((time,unit)=>time>.8&&!covered[unit===state.frontUnit?0:1])){
+      state.failedParkingGoals=[[],[]];state.maneuverAttempts=[0,0];state.planningSpent=[0,0];
+      missBlockade(state,'玩家守位改變，重新分工');return;
+    }
+    const pending=searches.get(state);
+    for(const unit of [0,1] as const){
+      const direction=unit===state.frontUnit?0:1;
+      const coverageChanged=covered[direction]!==state.playerCovered[direction];
+      const retry=playerMoved&&state.settled[unit]<=.8&&((state.maneuverAttempts?.[unit]??0)>=2||(state.planningSpent?.[unit]??0)>=15);
+      if(!coverageChanged&&!retry)continue;
+      pending?.[unit]?.search.return(null);
+      if(pending)pending[unit]=null;
+      if(state.planning)state.planning[unit]=false;
+      if(state.maneuvers)state.maneuvers[unit]=null;
+      if(state.parkingGoal)state.parkingGoal[unit]=null;
+      if(state.failedParkingGoals)state.failedParkingGoals[unit]=[];
+      if(state.maneuverAttempts)state.maneuverAttempts[unit]=0;
+      if(state.planningSpent)state.planningSpent[unit]=0;
+      if(state.occupiedAt)state.occupiedAt[unit]=null;
+      if(state.approachProgress)state.approachProgress[unit]=null;
+      if(state.contactHold)state.contactHold[unit]=null;
+      state.settled[unit]=0;
+      state.blockedFor[unit]=0;
+    }
+    state.playerCovered=covered;
+    state.playerAtAssignment={x:input.player.x,z:input.player.z};
+  }
   if (state.fastFor > .65 || Math.hypot(suspect.x - state.anchor.x, suspect.z - state.anchor.z) > 7) {
     missBlockade(state, "嫌犯已離開封鎖位置"); return;
   }
@@ -257,7 +294,7 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
   if (!guarding && !recovering && (state.blockedFor.some(t => t > 5) || (state.phase === "approaching" && state.elapsed > 35+(state.parkingAttempts?15:0)+(state.shoulderAttempts?10:0)))) {
     missBlockade(state, "進場受阻或未能及時就位"); return;
   }
-  const held = state.settled.every((t,i) => !availability[i]||state.playerCovered[i===state.frontUnit?0:1]||t > .8);
+  const held = state.settled.every((t,i) => state.playerCovered[i===state.frontUnit?0:1]||(availability[i]&&t > .8));
   if (held && state.phase !== "holding") { state.phase = "holding"; state.elapsed = 0; }
   if (!held && state.phase === "holding" && state.elapsed > .6) { state.phase = "approaching"; state.elapsed = 0; }
 }
@@ -283,7 +320,7 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
       && Math.abs(headingOffset) < .25;
     const previous=state.contactHold?.[unit];
     const obstructed=neighbors.some(other=>other!==suspect&&(other as DrivingCar).id!=='suspect'&&(other as DrivingCar).model!=='suspect'&&Math.hypot(other.x-car.x,other.z-car.z)<6);
-    if(aligned&&clearance<1.3&&clearance>-.5&&!obstructed){
+    if(aligned&&clearance<1.3&&clearance>-.5){
       state.contactHold??=[null,null];
       if(touchingTarget())state.contactHold[unit]={x:pose.side,z:pose.forward};
       else if(previous&&Math.hypot(pose.side-previous.x,pose.forward-previous.z)>.3)state.contactHold[unit]=null;
@@ -293,6 +330,7 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
         return {speed:0,yawError:0,arrived:state.settled[unit]>.8,modeChanged:false};
       }
       state.settled[unit]=0;
+      if(obstructed)return {speed:0,yawError:0,arrived:false,modeChanged:false};
       const path=carBox({...car,model:unit===0?'patrol':'suv'});
       const travel=Math.max(0,clearance)+.15;
       const center=pointAt(car,0,(front?-1:1)*travel/2);
@@ -307,6 +345,53 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
   }
   const model=unit===0?'patrol':'suv';
   const network=road.network,drivingCar={...car,model} as DrivingCar;
+  // If two stationary units occupy each other's planning margins, the rear
+  // unit may back out along a short, checked corridor before planning again.
+  if(network&&unit===1&&!state.yieldAttempted&&!state.yieldMove&&planar(car)<.2
+    &&neighbors.every(other=>planar(other)<=.2)
+    &&(state.maneuverAttempts?.some(attempts=>attempts>0)??false)){
+    const peer=neighbors.at(-1);
+    if(peer&&planar(peer)<.2&&boxesOverlap(carBox(drivingCar,.35),carBox(peer as DrivingCar,.2))
+      &&!boxesOverlap(carBox(drivingCar),carBox(peer as DrivingCar))){
+      const clear=Array.from({length:9},(_,i)=>{
+        const p=drivingPoint(drivingCar,0,-i*.25);
+        const box=carBox({...drivingCar,...p},.02);
+        return localIncidentFootprintClear(network,box,a)&&!neighbors.some(other=>boxesOverlap(box,carBox(other as DrivingCar,.02)));
+      }).every(Boolean);
+      if(clear){state.yieldAttempted=true;state.yieldMove={unit,start:{x:car.x,z:car.z},elapsed:0};}
+    }
+  }
+  if(network&&state.yieldMove){
+    if(state.yieldMove.unit!==unit)return {speed:0,yawError:0,arrived:false,modeChanged:false};
+    const move=state.yieldMove;move.elapsed+=dt;
+    const path=carBox({...drivingCar,...drivingPoint(drivingCar,0,-.3)},.02);
+    const clear=localIncidentFootprintClear(network,path,a)
+      &&!neighbors.some(other=>planar(other)>.2||boxesOverlap(path,carBox(other as DrivingCar,.02)));
+    const completed=Math.hypot(car.x-move.start.x,car.z-move.start.z)>=2;
+    if(!clear||move.elapsed>8||completed){
+      state.yieldMove=undefined;
+      const peer=neighbors.at(-1);
+      const separationRestored=completed&&peer&&!boxesOverlap(carBox(drivingCar,.35),carBox(peer as DrivingCar,.2));
+      if(separationRestored){
+        const pending=searches.get(state);
+        for(const affected of [0,1] as const){
+          if(state.settled[affected]>.8)continue;
+          pending?.[affected]?.search.return(null);
+          if(pending)pending[affected]=null;
+          if(state.planning)state.planning[affected]=false;
+          if(state.maneuvers)state.maneuvers[affected]=null;
+          if(state.parkingGoal)state.parkingGoal[affected]=null;
+          if(state.maneuverAttempts)state.maneuverAttempts[affected]=0;
+          if(state.planningSpent)state.planningSpent[affected]=0;
+          if(state.failedParkingGoals)state.failedParkingGoals[affected]=[];
+          if(state.occupiedAt)state.occupiedAt[affected]=null;
+          if(state.approachProgress)state.approachProgress[affected]=null;
+        }
+      }
+      return {speed:0,yawError:0,arrived:false,modeChanged:false};
+    }
+    return {speed:-.8*Math.sqrt(grip),yawError:0,arrived:false,modeChanged:false};
+  }
   if(front&&!state.parkingGoal?.[unit]&&state.stages[unit]===2&&network&&!state.shoulderRecovery&&!state.shoulderAttempts&&state.blockedFor[unit]>1&&planar(car)<.5&&!drivingFootprintOnRoad(network,carBox(drivingCar,.2))){
     const observation=observeDriving(network,drivingCar,neighbors as DrivingCar[],0);
     const input={network,car:drivingCar,observation,dt,grip,speed:2,yawError:0};
@@ -348,8 +433,14 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
   const finalForward = front ? a.front : -a.rear;
   const final = pointAt(a, 0, finalForward);
   const stage = state.stages[unit];
-  const frontClear = state.playerCovered[0]||state.assigned?.[frontUnit]===false||!state.available[frontUnit]||state.nearby?.[frontUnit]===false||state.stages[frontUnit] >= 2;
-  if(network&&(front||frontClear)){
+  // A stationary unit with no candidate should not hold its partner in the
+  // staging position. The local planner still checks all vehicles as obstacles.
+  const frontClear = state.playerCovered[0]||state.assigned?.[frontUnit]===false||!state.available[frontUnit]||state.nearby?.[frontUnit]===false||state.stages[frontUnit] >= 2||Boolean(network&&state.occupiedAt?.[frontUnit]);
+  // Rechecking a neighbour's parking space must not switch an active local
+  // manoeuvre to the fallback reversing controller mid-step. The local
+  // driver still checks its path against the current obstacles every step.
+  const localActionActive=Boolean(state.maneuvers?.[unit]||state.planning?.[unit]||state.parkingGoal?.[unit]);
+  if(network&&(front||frontClear||localActionActive)){
     state.maneuvers??=[null,null];state.planning??=[false,false];state.maneuverAttempts??=[0,0];state.approachProgress??=[null,null];
     state.planningSpent??=[0,0];state.sceneStableFor??=[0,0];
     const changing=neighbors.some(c=>Math.hypot(c.x-car.x,c.z-car.z)<16&&(planar(c)>.65||(c.pose?.angularSpeed??0)>.4));
@@ -364,6 +455,8 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
     const stop={speed:0,yawError:0,arrived:false,modeChanged:false};
     const occupied=state.occupiedAt?.[unit];
     if(occupied){
+      const partner=1-unit;
+      if(front&&(state.maneuvers[partner]||state.planning[partner]))return stop;
       const changed=occupied.length!==neighbors.length||occupied.some((before,i)=>{
         const after=neighbors[i];
         return Math.hypot(after.x-before.x,after.z-before.z)>.7||Math.abs(normalizeAngle(after.yaw-before.yaw))>.25;
@@ -377,6 +470,10 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
       ?distance<.7&&Math.abs(normalizeAngle(goal.yaw-car.yaw))<.25&&planar(car)<.65&&planar(suspect)<1.2
       :containmentPose(unit,car,suspect,a.yaw,front);
     if(state.parkingGoal[unit]&&isAtSlot&&!controlsDeparture(drivingCar,suspect)){
+      state.failedParkingGoals[unit].push({...goal});
+      state.parkingGoal[unit]=null;
+      state.maneuvers[unit]=null;
+      progress.wait=2+dt;
       state.settled[unit]=0;state.reason=`0${unit+2} 已接近，但尚未控制逃離方向`;
       return stop;
     }
@@ -518,7 +615,14 @@ export function blockadeFeedback(state: BlockadeState): Pick<RadioFeedback, "pha
   if (state.phase === "waiting") return { phase: "executing", message: "已待命，等待嫌犯減速；不需再次下令" };
   if (state.phase === "missed") return { phase: "unable", message: `錯過封鎖時機：${state.reason}；繼續追蹤並保持待命` };
   if (state.phase === "holding") return { phase: "executing", message: "後援已就位，持續守位中。攔停仍在評估" };
+  const waitingUnits = state.occupiedAt?.flatMap((snapshot, unit) =>
+    snapshot && state.available[unit] && state.assigned?.[unit] !== false ? [`0${unit + 2}`] : []
+  );
   const guarding=state.settled.findIndex((t,i)=>state.available[i]&&t>.8);
+  if (waitingUnits?.length) {
+    const status = guarding >= 0 ? `0${guarding+2} 已守位，` : "";
+    return { phase: "executing", message: `${status}${waitingUnits.join("、")} 等待補位空間，指令仍有效` };
+  }
   if(guarding>=0)return {phase:'executing',message:`0${guarding+2} 已控制一個方向；其他出口尚待補位，不代表完成攔停`};
   if(state.reason&&state.maneuverAttempts?.some(attempts=>attempts>=2))
     return {phase:'unable',message:state.reason};
