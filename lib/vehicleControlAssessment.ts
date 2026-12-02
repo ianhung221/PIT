@@ -125,7 +125,7 @@ export function hasControlEnclosure(origin: Point, obstacles: Polygon[]): boolea
   return false;
 }
 
-export function assessVehicleControl(suspect: ControlCar, blockers: readonly ControlCar[], geometry: Geometry, maxNodes:number=CONTROL.maxNodes): ControlAssessment {
+export function assessVehicleControl(suspect: ControlCar, blockers: readonly ControlCar[], geometry: Geometry, maxNodes:number=CONTROL.maxNodes, previous?:ControlAssessment): ControlAssessment {
   const answer=(status:ControlAssessment["status"],reason:string,nodes=0):ControlAssessment=>({status,reason,nodes});
   if(![suspect,...blockers].every(c=>[c.x,c.z,c.yaw,c.speed,c.lateralSpeed,c.angularSpeed].every(Number.isFinite))) return answer("uncertain","車輛資料不足，仍在評估");
   if(!supported(suspect))return answer('moving','嫌犯尚未穩定接地，不能確認攔停');
@@ -157,6 +157,8 @@ export function assessVehicleControl(suspect: ControlCar, blockers: readonly Con
   const stable=[...walls,...blockerShapes.flatMap((shapes,index)=>stationary(nearby[index])?shapes:[])];
   if(hasControlEnclosure(suspect,stable)) return answer("blocked","玩家／警車與實體護欄已封閉出口，穩定控制中");
   // Deterministic bounded hybrid search; each primitive sweeps the entire body.
+  // Between searches reuse an exit only after checking this frame's evidence.
+  if(maxNodes===0 && previous?.status==='open') return previous;
   // Padding bounds motion between samples, including the outer turning corner.
   const queue=[{car:suspect,first:0,depth:0,priority:0}], seen=new Set<string>(); let nodes=0;
   while(queue.length && nodes<maxNodes) {

@@ -14,6 +14,13 @@ const road=(width=11,yaw=0)=>{
   return controlRoadGeometry([{start:rotate({x:0,z:36}),end:rotate({x:0,z:-36}),startLeft:rotate({x:-width/2,z:36}),startRight:rotate({x:width/2,z:36}),endLeft:rotate({x:-width/2,z:-36}),endRight:rotate({x:width/2,z:-36})}]);
 };
 const target=car(-4.15);
+test("an old exit cannot mask new overlap or unavailable ground between searches",()=>{
+  const previous=assessVehicleControl(car(),[],road());
+  assert.equal(previous.status,"open");
+  assert.equal(assessVehicleControl(car(),[],road(),0,previous).status,"open");
+  assert.equal(assessVehicleControl(car(),[car(.8)],road(),0,previous).status,"uncertain");
+  assert.equal(assessVehicleControl(car(),[],[],0,previous).status,"uncertain");
+});
 const cage=[car(-2.95,-3.42,Math.PI/2,"patrol"),car(-2.95,3.42,Math.PI/2,"patrol"),car(-1.8,0,0,"suv")];
 test("player plus real wall and other cars close exits regardless of identity, PIT or Q4",()=>{
   assert.equal(assessVehicleControl(target,cage,road()).status,"blocked");

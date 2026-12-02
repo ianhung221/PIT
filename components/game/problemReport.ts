@@ -26,6 +26,7 @@ export function createProblemReport(runtime:V2Runtime,config:MissionConfig,versi
     radio:runtime.radioFeedback,
     pit:{qualified:runtime.pitQualified,candidate:runtime.pitCandidate,attempts:runtime.attempts,contacts:runtime.successfulContacts},
     assessment:runtime.control,
+    resolution:{heldFor:runtime.heldFor,disabledFor:runtime.disabledFor,result:runtime.result,outcome:runtime.outcome},
     blockade:{
       phase:blockade.phase,reason:blockade.reason,anchor:blockade.anchor,frontUnit:blockade.frontUnit,
       stages:blockade.stages,settled:blockade.settled,blockedFor:blockade.blockedFor,

@@ -169,8 +169,8 @@ export function V2VehicleSimulation({ config, cameraMode, runtime, keys, onUpdat
       const due=state.elapsed-state.controlCheckedAt>=CONTROL.interval;
       const control=timed('assessment',()=>assessVehicleControl({...cars[1],model:'suspect'},[
         {...cars[0],model:config.vehicle},{...cars[2],model:'patrol'},{...cars[3],model:'suv'},
-      ],geometry,due?CONTROL.maxNodes:0));
-      if(due||control.status!=='uncertain'||state.control.status!=='open')state.control=control;
+      ],geometry,due?CONTROL.maxNodes:0,state.control));
+      state.control=control;
       if(due)state.controlCheckedAt=state.elapsed;
       const core=getVehiclePhysics(suspect),driveable=vehicleCanContinue(state.suspectDamage)&&!core?.disabled;
       const speed=Math.hypot(sf.velocityX,sf.velocityZ);
