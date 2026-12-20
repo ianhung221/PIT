@@ -11,7 +11,15 @@ import {localCorridorClear} from './localDriving.ts';
 import {createIncidentSearch,advanceIncidentSearch,interleaveIncidentSearches,driveIncidentManeuver,type IncidentManeuver} from './incidentManeuver.ts';
 
 type Point = { x: number; z: number };
+type ReviewInput={status:string;exit?:Point};
+// Keep search iterators outside the serializable mission state.
+const flankSearch=new WeakMap<BlockadeState,{unit:number;goal:Point;search:ReturnType<typeof createIncidentSearch>;elapsed:number;plan?:IncidentManeuver}>();
 export interface BlockadeState {
+ adjustingFor?:number;
+ review?:string;
+ stagnantFor?:number;
+ reviewedAt?:Point[];
+  reviewedUnit?:number;
   phase: "waiting" | "approaching" | "holding" | "missed";
   elapsed: number;
   slowFor: number;
@@ -66,8 +74,8 @@ function extent(yaw: number, length: number, width: number) {
   return { side: Math.abs(Math.sin(yaw)) * length / 2 + Math.abs(Math.cos(yaw)) * width / 2,
     forward: Math.abs(Math.cos(yaw)) * length / 2 + Math.abs(Math.sin(yaw)) * width / 2 };
 }
-function playerCoverage(suspect:CarSnapshot,player:CarSnapshot,yaw:number):[boolean,boolean]{
-  if(planar(player)>=.65)return [false,false];
+function playerCoverage(suspect:CarSnapshot,player:CarSnapshot,yaw:number,maxSpeed=.65):[boolean,boolean]{
+  if(planar(player)>=maxSpeed)return [false,false];
   const model=(player as DrivingCar).model??'patrol';
   const boxes=(car:CarSnapshot,kind:typeof model)=>vehicleColliderStrips(kind).map(strip=>({
     ...drivingPoint(car,0,-strip.z),yaw:car.yaw,halfX:strip.halfWidth,halfZ:strip.halfLength,
@@ -153,18 +161,21 @@ export function controlsDeparture(car:DrivingCar,suspect:CarSnapshot){
 }
 
 export function missBlockade(state: BlockadeState, reason: string) {
+  flankSearch.delete(state);
   for(const pending of searches.get(state)??[])pending?.search.return(null);
   state.phase = "missed"; state.elapsed = 0; state.slowFor = 0; state.fastFor = 0;
   state.anchor = null; state.settled = [0, 0]; state.reason = reason;
   state.maneuvers=[null,null];state.planning=[false,false];state.approachProgress=[null,null];state.parkingGoal=[null,null];searches.delete(state);
   state.yieldMove=undefined;state.yieldAttempted=false;
+  state.parkingRecovery=undefined;state.shoulderRecovery=undefined;
+  state.occupiedAt=undefined;state.contactHold=undefined;
 }
 /** A nearby unit should hold position during a brief replan around a slow
  * target, instead of following a road loop away from the incident. */
 export function waitForBlockadeRetry(state:BlockadeState,car:CarSnapshot,suspect:CarSnapshot){
   return state.phase==='missed'&&planar(suspect)<4.2&&Math.hypot(car.x-suspect.x,car.z-suspect.z)<26;
 }
-export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad; index: number; suspect: CarSnapshot; supports: CarSnapshot[]; player: CarSnapshot; dt: number;available?:[boolean,boolean] }) {
+export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad; index: number; suspect: CarSnapshot; supports: CarSnapshot[]; player: CarSnapshot; dt: number;available?:[boolean,boolean];assessment?:ReviewInput }) {
   const { suspect, supports, dt } = input;
   // Search and wheel-driven manoeuvres have their own bounded lifetimes.
   // Counting them again made an arrival instantly expire before its dwell check.
@@ -187,6 +198,7 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
     if (state.slowFor < .35) return;
     if(!availability.some(Boolean)){missBlockade(state,'沒有可用後援');return;}
     if (!state.nearby.some(Boolean)) {
+      if(input.road.network){state.phase='waiting';state.reason='後援沿路接近中';return;}
       missBlockade(state, "後援距離過遠"); return;
     }
     let anchor = planBlockade(input.road, input.index, suspect, supports, input.player);
@@ -197,16 +209,18 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
       const yaw=targetYaw;
       for(const frontUnit of [0,1] as const){
         const covered=playerCoverage(suspect,input.player,yaw);
-        if(!availability[frontUnit]&&!covered[0])continue;
+        if(!availability[frontUnit]&&!availability[1-frontUnit])continue;
         const candidate=planBlockade(input.road,input.index,suspect,supports,input.player,frontUnit,yaw,true);if(!candidate)continue;
         if(!candidate.assigned.some((assigned,i)=>assigned&&state.nearby![i]&&!covered[i===frontUnit?0:1]))continue;
-        let score=availability[1-frontUnit]||covered[1]?0:1000;
+        // An absent front unit does not reserve the only viable rear slot.
+        for(const i of [0,1])if(!availability[i])candidate.assigned[i]=false;
+        let score=0;
         // Penalize a queue order that asks the trailing car to pass its waiting partner.
         const lead=supports[frontUnit],peer=supports[1-frontUnit];
         const destination=pointAt(candidate,0,candidate.front);
         const dx=destination.x-lead.x,dz=destination.z-lead.z;
         const length=Math.hypot(dx,dz);
-        if(length>0&&availability[1-frontUnit]&&!covered[0]){
+        if(length>0&&availability[frontUnit]&&availability[1-frontUnit]&&!covered[0]){
           const px=peer.x-lead.x,pz=peer.z-lead.z;
           const along=(px*dx+pz*dz)/length;
           if(along>0&&along<length&&Math.abs(px*dz-pz*dx)/length<3)score+=length;
@@ -222,6 +236,7 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
     }
     if (!anchor) { missBlockade(state, "沒有安全進場通道"); return; }
     state.assigned=anchor.assigned;
+    state.adjustingFor=0;state.stagnantFor=0;state.review=undefined;state.reviewedAt=undefined;
     state.reason='';
     state.playerAtAssignment={x:input.player.x,z:input.player.z};
     state.contactHold=[null,null];
@@ -246,7 +261,13 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
     state.frontDistance=distance;state.advancingFor=.8;
   }else state.advancingFor=Math.max(0,(state.advancingFor??0)-dt);
   const previousPlayer=state.playerAtAssignment;
+  // Keep an existing assignment briefly, never grant new coverage to a moving car.
+  state.adjustingFor=planar(input.player)>=.65?(state.adjustingFor??0)+dt:0;
   const covered=playerCoverage(suspect,input.player,state.anchor.yaw);
+  if(state.adjustingFor>0&&state.adjustingFor<.75){
+    const occupied=playerCoverage(suspect,input.player,state.anchor.yaw,1.6);
+    for(const end of [0,1] as const)covered[end]=state.playerCovered[end]&&occupied[end];
+  }
   const playerMoved=previousPlayer&&Math.hypot(input.player.x-previousPlayer.x,input.player.z-previousPlayer.z)>4;
   if(playerMoved||covered.some((value,index)=>value!==state.playerCovered[index])){
     const changed=covered.some((value,index)=>value!==state.playerCovered[index]);
@@ -297,16 +318,64 @@ export function stepBlockade(state: BlockadeState, input: { road: GeneratedRoad;
   const held = state.settled.every((t,i) => state.playerCovered[i===state.frontUnit?0:1]||(availability[i]&&t > .8));
   if (held && state.phase !== "holding") { state.phase = "holding"; state.elapsed = 0; }
   if (!held && state.phase === "holding" && state.elapsed > .6) { state.phase = "approaching"; state.elapsed = 0; }
+  const assessment=input.assessment,network=input.road.network;
+  const spare=state.playerCovered[0]?state.frontUnit:state.playerCovered[1]?1-state.frontUnit:-1;
+  const active=flankSearch.get(state);
+  const scene=[suspect,input.player,...supports];
+  // A unit moving to its own goal must not trigger another search for a different exit.
+  const changed=state.reviewedAt?.some((p,i)=>Math.hypot(p.x-scene[i].x,p.z-scene[i].z)>.8&&i-2!==state.reviewedUnit);
+  if(!network||!held||!stable||speed>.2||recovering||!assessment||!['open','uncertain'].includes(assessment.status)||
+    active&&(active.unit!==spare||changed||!assessment.exit||Math.hypot(active.goal.x-assessment.exit.x,active.goal.z-assessment.exit.z)>1)){
+    state.stagnantFor=0;state.review=active&&held?'出口狀態改變，停止補位並維持守位':undefined;
+    flankSearch.delete(state);return;
+  }
+  if(active||scene.some(c=>planar(c)>.2)){state.stagnantFor=0;return;}
+  state.stagnantFor=(state.stagnantFor??0)+dt;
+  if(state.stagnantFor<2||state.reviewedAt&&!changed)return;
+  state.reviewedAt=scene.map(({x,z})=>({x,z}));
+  state.reviewedUnit=undefined;
+  state.review=assessment.exit?'仍有出口，沒有安全補位路線':'守位中，尚無完整封閉證據';
+  if(!assessment.exit||spare<0||!state.nearby?.[spare]||state.settled[spare]>.8)return;
+  const car={...supports[spare],model:spare===0?'patrol' as const:'suv' as const};
+  const neighbors:DrivingCar[]=[{...suspect,model:'suspect'},input.player,{...supports[1-spare],model:spare===0?'suv':'patrol'}];
+  const goal={...assessment.exit,yaw:car.yaw};
+  const box=carBox({...car,...goal},.35);
+  if(!localIncidentFootprintClear(network,box,suspect)||neighbors.some(c=>boxesOverlap(box,carBox(c,.2))))return;
+  state.review='守位中，確認剩餘出口的補位路線';
+  state.reviewedUnit=spare;
+  flankSearch.set(state,{unit:spare,goal,elapsed:0,search:createIncidentSearch(network,car,goal,suspect,neighbors,1800)});
 }
 
 /** Low-speed local manoeuvre; ordinary road pursuit and wall recovery remain separate. */
-export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnapshot, suspect: CarSnapshot, neighbors: CarSnapshot[], road: GeneratedRoad, dt: number, grip: number, touchingTarget?:()=>boolean) {
+export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnapshot, suspect: CarSnapshot, neighbors: CarSnapshot[], road: GeneratedRoad, dt: number, grip: number, touchingTarget?:()=>boolean,driveability=1) {
   const a = state.anchor;
   if (!a || !state.available[unit] || (state.phase !== "approaching" && state.phase !== "holding")) return null;
   if(state.assigned?.[unit]===false)return {speed:0,yawError:0,arrived:false,modeChanged:false};
   if(state.nearby?.[unit]===false)return null;
   const frontUnit=state.frontUnit,front=unit===frontUnit;
-  if(state.playerCovered[front?0:1])return {speed:0,yawError:0,arrived:false,modeChanged:false};
+  if(state.playerCovered[front?0:1]){
+    const flank=flankSearch.get(state);
+    if(road.network&&flank?.unit===unit){
+      flank.elapsed+=dt;
+      const current:DrivingCar={...car,model:unit===0?'patrol':'suv'};
+      if(!flank.plan&&flank.elapsed<4){
+        const result=advanceIncidentSearch(flank.search,.6,16);
+        if(!result.done)return {speed:0,yawError:0,arrived:false,modeChanged:false};
+        flank.plan=result.plan??undefined;
+      }
+      if(flank.plan&&flank.elapsed<16){
+        const ctrl=driveIncidentManeuver(flank.plan,road.network,current,a,neighbors as DrivingCar[],dt,grip);
+        if(ctrl.status==='driving'){
+          state.review='維持原守位，閒置單位前往剩餘出口';
+          return {...ctrl,arrived:false,modeChanged:false};
+        }
+      }
+      flankSearch.delete(state);
+      if(state.reviewedAt)state.reviewedAt[unit+2]={x:car.x,z:car.z};
+      state.review='補位嘗試結束，維持守位並等待封閉確認';
+    }
+    return {speed:0,yawError:0,arrived:false,modeChanged:false};
+  }
   const local = blockadeLocal(a, car);
   if(road.network&&touchingTarget&&planar(suspect)<.6){
     const pose=blockadeLocal(suspect,car);
@@ -319,7 +388,6 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
       && Math.abs(projectedSide) < SUSPECT.width / 2
       && Math.abs(headingOffset) < .25;
     const previous=state.contactHold?.[unit];
-    const obstructed=neighbors.some(other=>other!==suspect&&(other as DrivingCar).id!=='suspect'&&(other as DrivingCar).model!=='suspect'&&Math.hypot(other.x-car.x,other.z-car.z)<6);
     if(aligned&&clearance<1.3&&clearance>-.5){
       state.contactHold??=[null,null];
       if(touchingTarget())state.contactHold[unit]={x:pose.side,z:pose.forward};
@@ -330,11 +398,26 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
         return {speed:0,yawError:0,arrived:state.settled[unit]>.8,modeChanged:false};
       }
       state.settled[unit]=0;
-      if(obstructed)return {speed:0,yawError:0,arrived:false,modeChanged:false};
       const path=carBox({...car,model:unit===0?'patrol':'suv'});
       const travel=Math.max(0,clearance)+.15;
       const center=pointAt(car,0,(front?-1:1)*travel/2);
-      if(!localIncidentFootprintClear(road.network,{...path,...center,halfZ:path.halfZ+travel/2},a)){
+      // During the last metre a stationary flanking player can be within
+      // six metres without intersecting the crawl. Keep the moving-car
+      // exclusion and test the complete sweep against stopped chassis.
+      const sweep={...path,...center,halfZ:path.halfZ+travel/2};
+      const obstructed=neighbors.some(other=>{
+        const peer=other as DrivingCar;
+        if(peer===suspect||peer.id==='suspect'||peer.model==='suspect')return false;
+        if(Math.hypot(peer.x-car.x,peer.z-car.z)<6&&
+          (!peer.model||planar(peer)>.1||Math.abs(peer.pose?.angularSpeed??0)>.1))return true;
+        if(!boxesOverlap(sweep,carBox(peer,.2)))return false;
+        if(!peer.model)return true;
+        return vehicleColliderStrips(peer.model).some(strip=>boxesOverlap(sweep,{
+          ...drivingPoint(peer,0,-strip.z),yaw:peer.yaw,halfX:strip.halfWidth+.15,halfZ:strip.halfLength+.15
+        }));
+      });
+      if(obstructed)return {speed:0,yawError:0,arrived:false,modeChanged:false};
+      if(!localIncidentFootprintClear(road.network,sweep,a)){
         state.blockedFor[unit]+=dt;
         return {speed:0,yawError:0,arrived:false,modeChanged:false};
       }
@@ -462,6 +545,13 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
         return Math.hypot(after.x-before.x,after.z-before.z)>.7||Math.abs(normalizeAngle(after.yaw-before.yaw))>.25;
       });
       if(!changed||changing)return stop;
+      const opened=occupied.some((before,i)=>Math.hypot(before.x-car.x,before.z-car.z)<12&&
+        (!neighbors[i]||Math.hypot(neighbors[i].x-car.x,neighbors[i].z-car.z)>Math.hypot(before.x-car.x,before.z-car.z)+1));
+      if(!opened&&(state.maneuverAttempts[unit]>=2||state.planningSpent[unit]>=15))return stop;
+      if(opened){
+        state.maneuverAttempts[unit]=0;
+        state.planningSpent[unit]=0;
+      }
       state.occupiedAt![unit]=null;
       state.failedParkingGoals[unit]=[];
       progress.wait=2+dt;
@@ -545,7 +635,12 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
       else {state.failedParkingGoals[unit].push({...goal});state.parkingGoal[unit]=null;state.reason=`0${unit+2} ${control.reason}，停止並檢查其他方向`;}
       return stop;
     }
-    if(!isAtSlot&&(state.maneuverAttempts[unit]>=2||state.planningSpent[unit]>=15))return stop;
+    if(!isAtSlot&&(state.maneuverAttempts[unit]>=2||state.planningSpent[unit]>=15)){
+      // Wake only after the obstruction actually changes, including a departing peer.
+      state.occupiedAt??=[null,null];
+      state.occupiedAt[unit]=neighbors.map(({x,z,yaw})=>({x,z,yaw}));
+      return stop;
+    }
     // Stop before planning so the snapshot and the first path segment agree.
     if(!isAtSlot&&progress.wait>2)return stop;
   }
@@ -583,7 +678,15 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
     ? a.yaw + Math.atan(local.side / 2) * (reverse ? -1 : 1)
     : distance < .65 ? a.yaw : Math.atan2(-(target.x - car.x), -(target.z - car.z)) + (reverse ? Math.PI : 0);
   const yawError = normalizeAngle(targetYaw - car.yaw);
-  let speed = Math.min(reverse ? 2.8 : 6, distance * 1.1, Math.sqrt(Math.max(0, distance - .25) * 5 * grip)) * clamp(1 - Math.abs(yawError) / .85, .16, 1) * (reverse ? -1 : 1);
+  let cap=reverse?2.8:6;
+  if(network&&driveability>=1&&!front&&frontClear&&!reverse&&distance>7&&Math.abs(local.side)<.35&&Math.abs(yawError)<.12&&planar(suspect)<.5){
+    const box=carBox(drivingCar,.15);
+    const sweep={...box,...drivingPoint(car,0,distance/2),halfZ:box.halfZ+distance/2};
+    const clear=!neighbors.some(c=>c!==suspect&&(c as DrivingCar).model!=='suspect'&&
+      (boxesOverlap(sweep,carBox(c as DrivingCar,.4))||planar(c)>1&&Math.hypot(c.x-car.x,c.z-car.z)<distance+5));
+    if(clear&&localIncidentFootprintClear(network,sweep,a)&&drivingFootprintOnRoad(network,sweep))cap=10*Math.sqrt(grip);
+  }
+  let speed = Math.min(cap, distance * 1.1, Math.sqrt(Math.max(0, distance - .25) * 5 * grip)) * clamp(1 - Math.abs(yawError) / .85, .16, 1) * (reverse ? -1 : 1);
   if(!front&&!frontClear&&distance<1.2)speed=0;
   if(road.network&&!drivingFootprintOnRoad(road.network,carBox({...car,model:unit===0?'patrol':'suv'},.2)))speed=Math.sign(speed)*Math.min(Math.abs(speed),3);
   let blocked = false;
@@ -612,8 +715,10 @@ export function blockadeControl(state: BlockadeState, unit: 0 | 1, car: CarSnaps
 }
 
 export function blockadeFeedback(state: BlockadeState): Pick<RadioFeedback, "phase" | "message"> {
+  if(state.phase==='waiting'&&state.reason==='後援沿路接近中'&&state.slowFor>=.35)return {phase:'executing',message:state.reason};
+  if(state.phase==='holding'&&state.review)return {phase:'executing',message:state.review};
   if (state.phase === "waiting") return { phase: "executing", message: "已待命，等待嫌犯減速；不需再次下令" };
-  if (state.phase === "missed") return { phase: "unable", message: `錯過封鎖時機：${state.reason}；繼續追蹤並保持待命` };
+  if (state.phase === "missed") return { phase: "unable", message: `${state.reason}；繼續追蹤並保持待命` };
   if (state.phase === "holding") return { phase: "executing", message: "後援已就位，持續守位中。攔停仍在評估" };
   const waitingUnits = state.occupiedAt?.flatMap((snapshot, unit) =>
     snapshot && state.available[unit] && state.assigned?.[unit] !== false ? [`0${unit + 2}`] : []
@@ -624,6 +729,8 @@ export function blockadeFeedback(state: BlockadeState): Pick<RadioFeedback, "pha
     return { phase: "executing", message: `${status}${waitingUnits.join("、")} 等待補位空間，指令仍有效` };
   }
   if(guarding>=0)return {phase:'executing',message:`0${guarding+2} 已控制一個方向；其他出口尚待補位，不代表完成攔停`};
+  const only=state.available.findIndex(Boolean);
+  if(only>=0&&!state.available[1-only])return {phase:'executing',message:`0${only+2} 正接近車${state.frontUnit===only?'頭':'尾'}，另一方向需協助`};
   if(state.reason&&state.maneuverAttempts?.some(attempts=>attempts>=2))
     return {phase:'unable',message:state.reason};
   const front=`0${state.frontUnit+2}`,rear=`0${3-state.frontUnit}`;

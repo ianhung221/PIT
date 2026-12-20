@@ -28,7 +28,7 @@ export async function stageControlParking(evaluate, sealed=true) {
   })()`);
 }
 export async function verifyControl({evaluate,delay,capture}) {
-  const read=()=>evaluate(`(() => {const r=window.__pitInspect().runtime;return {result:r.result,outcome:r.outcome,heldFor:r.heldFor,disabledFor:r.disabledFor,control:r.control,contacts:r.successfulContacts,elapsed:r.elapsed,suspect:r.suspect}})()`);
+  const read=()=>evaluate(`(() => {const r=window.__pitInspect().runtime;return {response:r.supportControl,police:r.supports.map(c=>[c.x,c.z,c.speed]),player:[r.player.x,r.player.z],result:r.result,outcome:r.outcome,heldFor:r.heldFor,confirmer:r.confirmer,responder:r.responder,disabledFor:r.disabledFor,control:r.control,contacts:r.successfulContacts,elapsed:r.elapsed,suspect:r.suspect}})()`);
   await evaluate(`document.querySelector('.game-top button').click()`);await delay(200);
   await stageControlParking(evaluate,false);
   const paused=await read();await delay(300);
@@ -47,16 +47,19 @@ export async function verifyControl({evaluate,delay,capture}) {
   await capture("control-cage-diagnostic");
   if(closed.result!=="success"||closed.outcome!=="contained"||closed.heldFor<1.2||closed.contacts!==0) throw new Error("Physical cage without PIT was not recognized: "+JSON.stringify(closed));
   const text=await evaluate(`document.querySelector('.pit-grade')?.textContent`);
-  if(!text?.includes("未完成合格 PIT")) throw new Error("Mission victory incorrectly credited PIT");
+  if(!text?.includes("本局未完成有效 PIT")) throw new Error("Mission victory incorrectly credited PIT");
   await capture("control-contained-no-pit");
   await evaluate(`document.querySelector('.debrief-actions button').click()`);await delay(500);
   const reset=await read();if(reset.heldFor!==0||reset.disabledFor!==0||reset.contacts!==0||reset.result!=="playing") throw new Error("Restart retained control data");
   // Isolate damage completion without qualifying a PIT or injecting a timer.
   await evaluate(`window.__pitInspect().runtime.suspectDamage.engine=0`);
   let disabled;
-  for(let i=0;i<60;i++){await delay(250);disabled=await read();if(disabled.result!=="playing")break;}
+  for(let i=0;i<60;i++){await delay(250);disabled=await read();if(i%10===0)console.log("response",disabled);if(disabled.result!=="playing")break;}
   console.log("control: disabled without PIT (injected engine damage only)",disabled);
-  if(disabled.result!=="success"||disabled.outcome!=="disabled"||disabled.disabledFor<1.2||disabled.contacts!==0)throw new Error("Independent disabled-stop gate failed");
-  await evaluate(`document.querySelector('.debrief-actions button.secondary').click()`);await delay(200);
+  if(disabled.result!=="success"||!disabled.confirmer||disabled.outcome!=="disabled"||disabled.disabledFor<1.2||disabled.contacts!==0)throw new Error("Independent disabled-stop gate failed");
+  // Physics publishes success before React mounts the result actions.
+  for(let i=0;i<25&&!await evaluate(`Boolean(document.querySelector('.debrief-actions button.secondary'))`);i++)await delay(100);
+  await evaluate(`document.querySelector('.debrief-actions button.secondary').click()`);
+  for(let i=0;i<25&&!await evaluate(`Boolean(document.querySelector('.deploy-button'))`);i++)await delay(100);
   if(!await evaluate(`Boolean(document.querySelector('.deploy-button'))`)) throw new Error("Return to settings failed");
 }

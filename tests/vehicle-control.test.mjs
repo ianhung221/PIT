@@ -7,6 +7,52 @@ import { roadSections } from "../lib/roadGeometry.ts";
 import { generateRoad } from "../lib/proceduralMap.ts";
 import RAPIER from "@dimforge/rapier3d-compat";
 import { vehicleColliderStrips } from "../lib/gameConfig.ts";
+import reportedCases from "./helpers/d00d-control.json" with {type:"json"};
+import {generateNetwork} from "../lib/networkGenerator.ts";
+import {networkControlGeometry} from "../lib/networkGeometry.ts";
+import {physicalWorld,stepVehiclePhysics} from "./helpers/vehicle-world.mjs";
+import {installNetwork} from "./helpers/network-world.mjs";
+
+test("wheel physics can leave both recorded D00D positions with the parked cars fixed",async()=>{
+  await RAPIER.init();
+  for(const [index,{map,cars,damage}] of reportedCases.entries()){
+    const sim=physicalWorld("suspect");
+    try{
+      installNetwork(sim,generateNetwork(map));
+      for(const [i,car] of cars.entries()){
+        const vehicle=i===0?sim.vehicle:sim.add(car.model);
+        vehicle.wheelSteering=car.pose.wheelSteering;
+        const body=vehicle.body;
+        body.setTranslation({x:car.x,y:car.pose.y,z:car.z},true);
+        body.setRotation(car.pose.quaternion,true);
+        if(i>0)body.setBodyType(RAPIER.RigidBodyType.Fixed,true);
+      }
+      let displacement=0;
+      for(let tick=0;tick<1800 && displacement<CONTROL.escapeDistance;tick++){
+        const gear=(Math.floor(tick/90)%2?-1:1)*(index===0?1:-1);
+        stepVehiclePhysics(sim.vehicle,{gear,steer:-gear,brake:0,throttle:.3},1,damage);
+        sim.world.step();
+        const p=sim.vehicle.body.translation();
+        displacement=Math.hypot(p.x-cars[0].x,p.z-cars[0].z);
+      }
+      assert.ok(displacement>=CONTROL.escapeDistance);
+    }finally{sim.dispose();}
+  }
+});
+
+test("reported D00D junction has an exit; removing 02 opens both reported layouts",()=>{
+  for(const [index,{map,cars:[suspect,...blockers]}] of reportedCases.entries()){
+    const geometry=networkControlGeometry(generateNetwork(map),suspect);
+    const assessment=assessVehicleControl(suspect,blockers,geometry);
+    if(index===0)assert.equal(assessment.status,"open");
+    else {
+      assert.equal(assessment.status,"uncertain");
+      assert.match(assessment.reason,/小幅挪出/);
+      assert.equal(assessVehicleControl(suspect,blockers,geometry,0,assessment).reason,assessment.reason);
+    }
+    assert.equal(assessVehicleControl(suspect,[blockers[0],blockers[2]],geometry).status,"open");
+  }
+});
 
 const car=(x=0,z=0,yaw=0,model="suspect")=>({x,z,yaw,model,speed:0,lateralSpeed:0,angularSpeed:0});
 const road=(width=11,yaw=0)=>{
@@ -83,10 +129,10 @@ test('disabled settling independently validates target motion and physical groun
   assert.equal(isDisabledVehicleSettled({...sample,groundedWheels:0,rolloverDisabled:true}),false);
   assert.equal(isDisabledVehicleSettled({...sample,groundedWheels:0,rolloverDisabled:true,groundContact:true}),true);
   let timers={heldFor:0,disabledFor:0};
-  for(let i=0;i<73;i++)timers=advanceControlTimers(timers,{status:'uncertain',reason:'other car invalid',nodes:0},false,0,1/60,false,isDisabledVehicleSettled(sample));
+  for(let i=0;i<73;i++)timers=advanceControlTimers(timers,{status:'uncertain',reason:'other car invalid',nodes:0},false,0,1/60,false,isDisabledVehicleSettled(sample)?"player":undefined);
   assert.equal(pitMissionResolution(false,0,timers.disabledFor,timers.heldFor),'disabled');
   const moving=isDisabledVehicleSettled({...sample,angularSpeed:.2});
-  assert.equal(advanceControlTimers(timers,{status:'uncertain',reason:'other car invalid',nodes:0},false,0,1/60,false,moving).disabledFor,0);
+  assert.equal(advanceControlTimers(timers,{status:'uncertain',reason:'other car invalid',nodes:0},false,0,1/60,false,moving?"player":undefined).disabledFor,0);
 });
 test("Rapier whole-body parking geometry agrees with the enclosure certificate and opened-side counterexample",async()=>{
   await RAPIER.init();const world=new RAPIER.World({x:0,y:0,z:0});

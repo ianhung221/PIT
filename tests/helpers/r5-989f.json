@@ -1,0 +1,354 @@
+[
+  {
+    "map": "NET1:PIT-20261213-989F",
+    "seed": "PIT-20261214-9DFC",
+    "cars": [
+      {
+        "x": 805.9121704101562,
+        "z": 30.327688217163086,
+        "yaw": 3.1087383825315906,
+        "speed": -1.229259385835684e-8,
+        "lateralSpeed": 3.939048621697605e-9,
+        "pose": {
+          "y": -0.3150540590286255,
+          "quaternion": {
+            "x": -0.00002152213881783122,
+            "y": -0.9998642157522947,
+            "z": 0.0013128414220534446,
+            "w": -0.016426382506403447
+          },
+          "upDot": 0.9999965519683962,
+          "tilt": 0.0026260363993215927,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 3.198648843784235e-8,
+          "rolloverDisabled": false,
+          "wheelSteering": -0.18849871211873565,
+          "suspensionLengths": [
+            0.21640002727508545,
+            0.2163999080657959,
+            0.21043789386749268,
+            0.21043777465820312
+          ]
+        },
+        "angularSpeed": 3.198648843784235e-8,
+        "model": "suspect",
+        "damage": {
+          "engine": 0.9676509136470752,
+          "cooling": 0.958259243415581,
+          "steering": 0.9666073947324648,
+          "frontLeftGrip": 0.5810983771553004,
+          "frontRightGrip": 1,
+          "rearLeftGrip": 0.7990877165800817,
+          "rearRightGrip": 0.9544770475438457,
+          "alignment": 0.430294519900882,
+          "body": 0.511118917113981
+        }
+      },
+      {
+        "x": 806.4995727539062,
+        "z": 33.807167053222656,
+        "yaw": -1.7821610699469659,
+        "speed": 0.0009998769258269173,
+        "lateralSpeed": -1.1483671118656157e-8,
+        "pose": {
+          "y": -0.31494075059890747,
+          "quaternion": {
+            "x": -5.398482644789516e-9,
+            "y": -0.7777513954646448,
+            "z": -4.603015448613651e-10,
+            "w": 0.6285720061001747
+          },
+          "upDot": 0.9999999999999999,
+          "tilt": 1.4901161193847656e-8,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 2.9096676434767753e-8,
+          "rolloverDisabled": false,
+          "wheelSteering": 0,
+          "suspensionLengths": [
+            0.2134186029434204,
+            0.2134186029434204,
+            0.2134186029434204,
+            0.2134186029434204
+          ]
+        },
+        "angularSpeed": 2.9096676434767753e-8,
+        "model": "patrol",
+        "damage": {
+          "engine": 0.8975305836625687,
+          "cooling": 0.8677813982742821,
+          "steering": 0.8942251186194257,
+          "frontLeftGrip": 1,
+          "frontRightGrip": 0.61130710125276,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 1,
+          "alignment": 0.6412065550025478,
+          "body": 0.511118917113981
+        }
+      },
+      {
+        "x": 806.1509399414062,
+        "z": 25.726484298706055,
+        "yaw": 3.058728725950553,
+        "speed": -8.889406692331111e-9,
+        "lateralSpeed": 2.6258227252472522e-8,
+        "role": "containment-rear",
+        "model": "patrol",
+        "pose": {
+          "y": -0.31494104862213135,
+          "quaternion": {
+            "x": -3.488499970474523e-8,
+            "y": -0.9991418189609047,
+            "z": -1.9434937072983024e-9,
+            "w": -0.04142011109948089
+          },
+          "upDot": 0.9999999999999976,
+          "tilt": 6.989264130329237e-8,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 5.807606219887908e-8,
+          "rolloverDisabled": false,
+          "wheelSteering": -5.686734984911013e-10,
+          "suspensionLengths": [
+            0.21341830492019653,
+            0.21341830492019653,
+            0.21341830492019653,
+            0.21341830492019653
+          ]
+        },
+        "angularSpeed": 5.807606219887908e-8,
+        "damage": {
+          "engine": 1,
+          "cooling": 1,
+          "steering": 1,
+          "frontLeftGrip": 1,
+          "frontRightGrip": 1,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 1,
+          "alignment": 1,
+          "body": 1
+        }
+      },
+      {
+        "x": 724.060546875,
+        "z": -80.11186981201172,
+        "yaw": -0.7943802735362515,
+        "speed": -3.6362401113166405e-8,
+        "lateralSpeed": -2.1006852272532146e-9,
+        "role": "containment-front",
+        "model": "suv",
+        "pose": {
+          "y": -0.4100545644760132,
+          "quaternion": {
+            "x": 0.0011595946131200826,
+            "y": -0.38682844768607483,
+            "z": 0.00048703091446932416,
+            "w": 0.9221508391808811
+          },
+          "upDot": 0.9999968362824432,
+          "tilt": 0.0025154400112132242,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 6.381924005900727e-8,
+          "rolloverDisabled": false,
+          "wheelSteering": -0.5699999737263588,
+          "suspensionLengths": [
+            0.2164064347743988,
+            0.21640774607658386,
+            0.21042969822883606,
+            0.2104310691356659
+          ]
+        },
+        "angularSpeed": 6.381924005900727e-8,
+        "damage": {
+          "engine": 1,
+          "cooling": 1,
+          "steering": 1,
+          "frontLeftGrip": 1,
+          "frontRightGrip": 1,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 1,
+          "alignment": 1,
+          "body": 1
+        }
+      }
+    ]
+  },
+  {
+    "map": "NET1:PIT-20261213-989F",
+    "seed": "PIT-20261214-D11D",
+    "cars": [
+      {
+        "x": 611.4542846679688,
+        "z": -40.41874313354492,
+        "yaw": 2.0226176205341235,
+        "speed": 4.630027030829756e-9,
+        "lateralSpeed": 1.4029868090507417e-8,
+        "pose": {
+          "y": -0.4100543260574341,
+          "quaternion": {
+            "x": -0.0006982783679372958,
+            "y": -0.8475264917607561,
+            "z": 0.0011126543409300397,
+            "w": -0.5307514674226941
+          },
+          "upDot": 0.999996548815277,
+          "tilt": 0.002627236840529157,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 5.693422942764977e-8,
+          "rolloverDisabled": false,
+          "wheelSteering": -0.5178249671596886,
+          "suspensionLengths": [
+            0.21639949083328247,
+            0.2164028286933899,
+            0.21043461561203003,
+            0.21043777465820312
+          ]
+        },
+        "angularSpeed": 5.693422942764977e-8,
+        "model": "suspect",
+        "damage": {
+          "engine": 1,
+          "cooling": 1,
+          "steering": 1,
+          "frontLeftGrip": 0.9522546361843159,
+          "frontRightGrip": 1,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 0.9065253130503194,
+          "alignment": 0.8776694790315859,
+          "body": 0.9150482493274902
+        }
+      },
+      {
+        "x": 604.7068481445312,
+        "z": -39.65118408203125,
+        "yaw": -1.3988439088847755,
+        "speed": 0.3310966264660145,
+        "lateralSpeed": 1.9907394926965694e-8,
+        "pose": {
+          "y": -0.4099408984184265,
+          "quaternion": {
+            "x": -1.3252440316014738e-9,
+            "y": 0.6437754660053056,
+            "z": -1.6969123960293714e-9,
+            "w": -0.7652144466550873
+          },
+          "upDot": 1,
+          "tilt": 0,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 4.428656583274766e-8,
+          "rolloverDisabled": false,
+          "wheelSteering": 0,
+          "suspensionLengths": [
+            0.21341842412948608,
+            0.21341842412948608,
+            0.21341842412948608,
+            0.21341842412948608
+          ]
+        },
+        "angularSpeed": 4.428656583274766e-8,
+        "model": "patrol",
+        "damage": {
+          "engine": 0.9363779040440626,
+          "cooling": 0.9179069729600808,
+          "steering": 0.9343255783680647,
+          "frontLeftGrip": 1,
+          "frontRightGrip": 0.9112119603552131,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 1,
+          "alignment": 0.9180418095586582,
+          "body": 0.9150482493274902
+        }
+      },
+      {
+        "x": 791.0682983398438,
+        "z": -663.1275024414062,
+        "yaw": 1.51376243116818,
+        "speed": 7.979160912318453,
+        "lateralSpeed": -0.20222936411404502,
+        "role": "secondary",
+        "model": "patrol",
+        "pose": {
+          "y": -0.3149430453777313,
+          "quaternion": {
+            "x": 0.0013301420146554657,
+            "y": 0.6866565289001758,
+            "z": -0.0026744163836006462,
+            "w": 0.7269758521010106
+          },
+          "upDot": 0.999982156438456,
+          "tilt": 0.0059738789089997385,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 0.17171943416898378,
+          "rolloverDisabled": false,
+          "wheelSteering": -0.051422341312043825,
+          "suspensionLengths": [
+            0.22157543897628784,
+            0.21907025575637817,
+            0.20776903629302979,
+            0.20526397228240967
+          ]
+        },
+        "angularSpeed": 0.17171943416898378,
+        "damage": {
+          "engine": 1,
+          "cooling": 1,
+          "steering": 1,
+          "frontLeftGrip": 1,
+          "frontRightGrip": 1,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 0.9456503172354387,
+          "alignment": 0.9544979400110649,
+          "body": 0.9684013472299062
+        }
+      },
+      {
+        "x": 646.171875,
+        "z": -61.696998596191406,
+        "yaw": 0.752723974735007,
+        "speed": 1.3916843494036202,
+        "lateralSpeed": -0.3179572938859172,
+        "role": "tertiary",
+        "model": "suv",
+        "pose": {
+          "y": -0.315041720867157,
+          "quaternion": {
+            "x": 0.0013083800688464674,
+            "y": 0.3675398896212112,
+            "z": -0.0011676392971968412,
+            "w": 0.9300061044408768
+          },
+          "upDot": 0.9999938495201341,
+          "tilt": 0.0035072742038785407,
+          "headingValid": true,
+          "groundedWheels": 4,
+          "angularSpeed": 0.27158463860838844,
+          "rolloverDisabled": false,
+          "wheelSteering": -0.44547078164275045,
+          "suspensionLengths": [
+            0.21810570359230042,
+            0.21664229035377502,
+            0.21028724312782288,
+            0.20881834626197815
+          ]
+        },
+        "angularSpeed": 0.27158463860838844,
+        "damage": {
+          "engine": 0.9812298473337884,
+          "cooling": 0.9757804481726302,
+          "steering": 0.9806243585381041,
+          "frontLeftGrip": 1,
+          "frontRightGrip": 0.9721059644200377,
+          "rearLeftGrip": 1,
+          "rearRightGrip": 1,
+          "alignment": 0.9742516594646502,
+          "body": 0.9684013472299062
+        }
+      }
+    ]
+  }
+]

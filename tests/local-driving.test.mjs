@@ -11,6 +11,16 @@ import {chassisShapes,CHASSIS_COLLISION_GROUPS,vehicleSpawnHeight} from '../lib/
 import {escapeRoute,makeNetworkDriver} from '../lib/networkPursuit.ts';
 const network=(width=16)=>({version:1,seed:'LOCAL',code:'NET1:LOCAL',nodes:[{id:'a',x:0,z:100,radius:16},{id:'b',x:0,z:-300,radius:16}],edges:[{id:'ab',a:'a',b:'b',width,biome:'country',length:400}],objects:[],towns:[],bounds:{minX:-100,maxX:100,minZ:-350,maxZ:150},spawn:{edge:'ab',from:'a',distance:40}});
 const car=(x,z,speed=0,yaw=0)=>({x,z,speed,yaw,lateralSpeed:0,model:'patrol'});
+test('a waiting driver can reverse when the rear blocker leaves',()=>{
+ const state={...makeLocalDriving(),mode:'blocked',elapsed:1};
+ const front=car(0,-5),rear=car(0,5);
+ const input={network:network(),car:car(0,0),observation:{at:0,cars:[front,rear],objects:[]},dt:1/60,grip:1,speed:12,yawError:0};
+ assert.equal(stepLocalDriving(state,input).speed,0);
+ assert.equal(state.mode,'blocked');
+ input.observation={at:1,cars:[front],objects:[]};
+ stepLocalDriving(state,input);
+ assert.ok(stepLocalDriving(state,input).speed<0);
+});
 test('broad-phase scan preserves the original exact footprint result for varied arcs',()=>{
  let seed=417;const rand=()=>((seed=(seed*1664525+1013904223)>>>0)/2**32);
  for(let run=0;run<400;run++){
@@ -129,4 +139,14 @@ test('a reversed suspect on the shoulder replans and physically rejoins without 
   }
   t.diagnostic(JSON.stringify({rejoined,position:physicsSnapshot(v),driver:driver.local}));assert.ok(rejoined);
  }finally{sim.dispose();}
+});
+
+test('handover leaves room to change lanes behind a stationary unit and respects a pass veto',()=>{
+ const input={network:network(22),car:car(3,0,2),observation:{at:0,cars:[{...car(3,-13),id:'player'}],objects:[]},dt:1/60,grip:1,speed:18,yawError:0,allowOvertake:true};
+ const start=()=>({...makeLocalDriving(),mode:'waiting'});
+ const pass=stepLocalDriving(start(),input);
+ assert.equal(pass.mode,'passing');
+ assert.ok(pass.speed>0&&pass.speed<3);
+ assert.equal(stepLocalDriving(start(),{...input,allowPass:false}).mode,'waiting');
+ assert.equal(stepLocalDriving(start(),{...input,nearJunction:true}).mode,'waiting');
 });

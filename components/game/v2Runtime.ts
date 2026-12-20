@@ -17,7 +17,8 @@ import { makeSupportAI, type SupportAIState } from "@/lib/supportUnitAI";
 import { makeBlockade, type BlockadeState } from "@/lib/supportContainment";
 import { evaluatePitRisk, missionPitRisk } from "@/lib/pitPolicy";
 import type { ContactFeedback } from "@/lib/pitContact";
-import { initialControl, type ControlAssessment } from "@/lib/vehicleControlAssessment";
+import type {SceneControl} from '@/lib/missionControl';
+import { initialControl } from "@/lib/vehicleControlAssessment";
 import { makeDiagnostics, type PitDiagnostics } from "@/lib/pitDiagnostics";
 import { makeContactEpisodes } from '@/lib/pitContactEpisode';
 import { makeSuspectDecision, type SuspectDecision } from '@/lib/suspectDriving';
@@ -32,32 +33,30 @@ import {makeSuspectRecovery,type SuspectRecovery} from '@/lib/suspectRecovery';
 
 export type V2Result = "playing" | "success" | "failed" | "paused";
 
-export interface PitCandidate {
-  startYaw: number;
-  startSpeed: number;
-  expires: number;
-  side: -1 | 1;
-  authorized: boolean;
-  quality: number;
-  contactTime: number;
-}
+import type {PitCandidate} from '@/lib/pitObservation';
 
 export interface SupportUnitSnapshot extends CarSnapshot {
+  id:string;
   role: PursuitRole;
   model: "patrol" | "suv";
 }
 
 export interface SupportControlDiagnostic {
+  distance?:number;
   at:number; source:string; target:string; speed:number; yawError:number; reason:string;
 }
 
-export interface V2Runtime {
+export interface V2Runtime extends SceneControl {
+  unitTrace?:{id:string;speed:number;surfaces?:readonly string[];braking?:number;pedals?:import('../../lib/vehiclePhysics').VehiclePedals}[];
+  present?:boolean[];
+  supportRecovery:SuspectRecovery[];
   suspectRecovery:SuspectRecovery;
   pursuitEvents:PursuitEvents;
   networkSupport:NetworkSupportState;
   networkDrivers:[NetworkDriver,NetworkDriver,NetworkDriver];
   damageEpisodes: DamageEpisodes;
   supportDamage: [VehicleDamage,VehicleDamage];
+  supportHistory: (SupportControlDiagnostic & {minCenterDistance:number;until:number})[][];
   supportControl: [SupportControlDiagnostic | null, SupportControlDiagnostic | null];
   decision: SuspectDecision;
   contactEpisodes: ReturnType<typeof makeContactEpisodes>;
@@ -72,7 +71,6 @@ export interface V2Runtime {
   supportRoadIndices: [number, number];
   elapsed: number;
   pit: number;
-  collisionCooldown: number;
   pitCandidate: PitCandidate | null;
   pitQualified: boolean;
   containmentElapsed: number;
@@ -85,10 +83,6 @@ export interface V2Runtime {
   authorizationCheckedAt: number;
   authorizationExpires: number;
   contactFeedback: ContactFeedback | null;
-  heldFor: number;
-  disabledFor: number;
-  control: ControlAssessment;
-  controlCheckedAt: number;
   command: RadioCommand | null;
   tacticalCommand: RadioCommand | null;
   commandAt: number;
@@ -118,11 +112,12 @@ export function makeV2Runtime(config: MissionConfig): V2Runtime {
     return {x:a.x+dx*distance-dz*2.7,z:a.z+dz*distance+dx*2.7,yaw:Math.atan2(-dx,-dz),speed,lateralSpeed:0};
   };
   return {
+    supportRecovery:[makeSuspectRecovery(),makeSuspectRecovery()],
     suspectRecovery:makeSuspectRecovery(),
     pursuitEvents:makePursuitEvents(),
     networkSupport:makeNetworkSupport(),
     networkDrivers:[makeNetworkDriver(`${seed}-suspect`),makeNetworkDriver(`${seed}-02`),makeNetworkDriver(`${seed}-03`)],
-    damageEpisodes:makeDamageEpisodes(),supportDamage:[pristineDamage(),pristineDamage()],supportControl:[null,null],
+    damageEpisodes:makeDamageEpisodes(),supportDamage:[pristineDamage(),pristineDamage()],supportControl:[null,null],supportHistory:[[],[]],
     decision: makeSuspectDecision(config.behaviorSeed ?? seed),
     contactEpisodes: makeContactEpisodes(),
     diagnostics: makeDiagnostics('mission', JSON.stringify(config)),
@@ -130,8 +125,8 @@ export function makeV2Runtime(config: MissionConfig): V2Runtime {
     player: network?start(80,0):snapshot(0, 8),
     suspect: network?start(112,16):snapshot(.8, -24, initialSpeed),
     supports: [
-      { ...(network?start(65,0):snapshot(-2.1, 18, Math.min(8, initialSpeed))), role: "secondary", model: "patrol" },
-      { ...(network?start(50,0):snapshot(2.1, 29, Math.min(8, initialSpeed))), role: "tertiary", model: "suv" },
+      { ...(network?start(65,0):snapshot(-2.1, 18, Math.min(8, initialSpeed))), id:"support-0", role: "secondary", model: "patrol" },
+      { ...(network?start(50,0):snapshot(2.1, 29, Math.min(8, initialSpeed))), id:"support-1", role: "tertiary", model: "suv" },
     ],
     road,
     playerRoadIndex: 0,
@@ -139,7 +134,6 @@ export function makeV2Runtime(config: MissionConfig): V2Runtime {
     supportRoadIndices: [0, 0],
     elapsed: 0,
     pit: 0,
-    collisionCooldown: 0,
     pitCandidate: null,
     pitQualified: false,
     containmentElapsed: 0,
@@ -181,7 +175,7 @@ export function logRuntimeEvent(runtime: V2Runtime, message: string) {
 export function refreshPitAuthorization(runtime: V2Runtime, config: MissionConfig, suspect = runtime.suspect, force = false) {
   if (!runtime.authorizationRequested || (!force && runtime.elapsed - runtime.authorizationCheckedAt < .25)) return;
   const segment = runtime.road.network?locationSegment(runtime.road.network,locateRoad(runtime.road.network,suspect,runtime.networkDrivers[0].location)):runtime.road.segments[runtime.suspectRoadIndex];
-  const supportUnits = runtime.supports.filter((c,i) => !c.pose?.rolloverDisabled&&vehicleCanPerformDriving(runtime.supportDamage[i])&&Math.hypot(c.x - suspect.x, c.z - suspect.z) < 150).length;
+  const supportUnits = runtime.supports.filter((c,i) => runtime.present?.[i]!==false&&!c.pose?.rolloverDisabled&&vehicleCanPerformDriving(runtime.supportDamage[i])&&Math.hypot(c.x - suspect.x, c.z - suspect.z) < 150).length;
   const decision = evaluatePitRisk(missionPitRisk(config, segment, suspect, supportUnits));
   const reason = decision.reasons.join("、");
   if (runtime.authorization !== decision.authorization || runtime.authorizationReason !== reason) {

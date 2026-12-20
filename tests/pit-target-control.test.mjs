@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RAPIER,physicalWorld,stepVehiclePhysics} from './helpers/vehicle-world.mjs';
-import {applyPitTargetControl} from '../lib/pitTargetControl.ts';
+import {applyPitTargetControl} from './helpers/passive-target.ts';
 import {pristineDamage} from '../lib/vehicleDamage.ts';
 import {readVehicleFrame} from '../lib/vehiclePose.ts';
-test('shared candidate control matches passive production tyres without forced yaw or velocity',async()=>{
+test('historical passive reference matches production tyres without forced yaw or velocity',async()=>{
   await RAPIER.init();
   for(const grip of [1,.78,.58])for(const damaged of [false,true]) {
     const damage=damaged?{...pristineDamage(),frontLeftGrip:0,rearRightGrip:.2,alignment:0}:pristineDamage();

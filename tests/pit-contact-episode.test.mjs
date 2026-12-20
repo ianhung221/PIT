@@ -34,12 +34,12 @@ test('unsafe and excessive episodes cannot become safe retroactively; counted on
     observeContactEpisode(s,null,1.2);assert.ok(observeContactEpisode(s,valid,1.21).promoted);
   }
 });
-test('conditions cannot be combined across samples and pending candidate cannot acquire a second episode',()=>{
+test('conditions cannot be combined across samples and a separated new episode is evaluated independently',()=>{
   const s=makeContactEpisodes();observeContactEpisode(s,{...valid,localZ:0},0);
   assert.equal(observeContactEpisode(s,{...valid,headingDelta:1},.02).promoted,false);
   assert.equal(observeContactEpisode(s,{...valid,normalSpeed:0},.04).promoted,false);
-  observeContactEpisode(s,null,.2);assert.equal(observeContactEpisode(s,valid,.21,true).promoted,false);
-  assert.equal(observeContactEpisode(s,valid,.22,true).started,false);
+  observeContactEpisode(s,null,.2);assert.equal(observeContactEpisode(s,valid,.21).promoted,true);
+  assert.equal(observeContactEpisode(s,valid,.22).started,false);
 });
 test('separation closes diagnostic observation without inventing a result',()=>{
   const s=makeContactEpisodes(),d=makeDiagnostics('practice','fixture');const r=observeContactEpisode(s,wrong,0);

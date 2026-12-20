@@ -40,7 +40,7 @@ test('healthy cars retain forward/reverse propulsion and brake before changing d
   }
 });
 test('status distinguishes steering failure from propulsion and reset clears accepted keys',()=>{
-  const damage={...pristineDamage(),alignment:0};
+  const damage={...pristineDamage(),steering:0};
   assert.equal(playerVehicleStatus(damage).driveable,true);assert.equal(playerVehicleStatus(damage).steeringAuthority,0);
   const s=makePlayerDriving();noteDrivingKey(s,'arrowleft',true);assert.match(s.lastInputEvent,/已收到/);
   noteDrivingKey(s,'arrowleft',true,false);assert.match(s.lastInputEvent,/鬆開|放開/);

@@ -15,6 +15,10 @@ import { resetPlayerDriving, noteDrivingKey } from '@/lib/playerDriving';
 import { PlayerStatus } from './PlayerStatus';
 import { FixedPhysicsStepper } from './FixedPhysicsStepper';
 
+function practiceHud({phase,elapsed,player,driving,diagnostics}:PracticeRuntime) {
+  return structuredClone({phase,elapsed,player,driving,diagnostics});
+}
+
 function PracticeCamera({runtime}:{runtime:MutableRefObject<PracticeRuntime>}) {
   const initialized=useRef(false);
   useFrame(({camera},dt)=>{
@@ -30,9 +34,9 @@ function PracticeCamera({runtime}:{runtime:MutableRefObject<PracticeRuntime>}) {
 }
 export function PracticeGame({config,onExit}:{config:PracticeConfig;onExit:()=>void}) {
   const runtime=useRef(makePracticeRuntime(config)),keys=useRef(new Set<string>());
-  const [hud,setHud]=useState(()=>makePracticeRuntime(config));
+  const [hud,setHud]=useState(()=>practiceHud(makePracticeRuntime(config)));
   const [run,setRun]=useState(0),[details,setDetails]=useState(false),[zones,setZones]=useState(false);
-  const update=useCallback(()=>setHud(structuredClone(runtime.current)),[]);
+  const update=useCallback(()=>setHud(practiceHud(runtime.current)),[]);
   const setPhase=useCallback((phase:PracticeRuntime['phase'])=>{
     keys.current.clear();resetPlayerDriving(runtime.current.driving,'練習階段切換');
     runtime.current.phase=phase;update();
@@ -71,8 +75,8 @@ export function PracticeGame({config,onExit}:{config:PracticeConfig;onExit:()=>v
       <ambientLight intensity={1.3}/><directionalLight position={[15,28,10]} intensity={2} castShadow={config.quality!=='low'}/>
       <gridHelper args={[PRACTICE.halfSize*2,200,'#829591','#626d6b']} position={[0,-.48,0]}/>
       <V2Weather config={config} runtime={runtime}/>
-      <Physics gravity={[0,-9.81,0]} timeStep={1/60} maxCcdSubsteps={4} numSolverIterations={8} paused>
-        <FixedPhysicsStepper running={()=>runtime.current.phase==='playing'}/>
+      <Physics gravity={[0,-9.81,0]} timeStep={1/60} maxCcdSubsteps={4} numSolverIterations={8} interpolate={false} paused>
+        <FixedPhysicsStepper runtime={runtime} running={()=>runtime.current.phase==='playing'}/>
         <PhysicsGround />
         <PracticeVehicleSimulation key={run} runtime={runtime} keys={keys} config={config} zones={zones} onUpdate={update}/>
       </Physics>

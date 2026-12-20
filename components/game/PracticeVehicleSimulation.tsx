@@ -6,20 +6,14 @@ import { useBeforePhysicsStep, useAfterPhysicsStep, type RapierRigidBody } from 
 import {VehiclePhysicsBody} from './VehiclePhysicsBody';
 import {getVehiclePhysics,physicsSnapshot,sampleVehiclePhysics} from '@/lib/vehiclePhysics';
 import {readVehicleFrame,vehicleSnapshot} from '@/lib/vehiclePose';
-import {driveVehicleTarget} from '@/lib/vehicleDriver';
+import {stepPracticeSuspect} from './suspectStep';
 import { VehicleModel } from './VehicleModel';
 import type { PracticeRuntime } from './practiceRuntime';
 import { PRACTICE, outsidePractice, practiceSpeed, type PracticeConfig } from '@/lib/practiceConfig';
 import { SUSPECT, WEATHER } from '@/lib/gameConfig';
-import { stepSuspectDecision } from '@/lib/suspectDriving';
 import { applyPlayerForces } from '@/lib/playerVehicleForces';
-import { applyPitTargetControl } from '@/lib/pitTargetControl';
-import { V2_PIT } from '@/lib/pitContact';
-import { normalizeAngle } from '@/lib/gameRules';
-import { observeDiagnostic, closeContactDiagnostic, outcomeSample, updateDiagnostic } from '@/lib/pitDiagnostics';
-import { observeContactEpisode, finishContactEpisode } from '@/lib/pitContactEpisode';
+import {observePitStep} from '@/lib/pitObservation';
 import { physicalContactSample } from '@/lib/physicalContactSample';
-import { vehicleCanContinue, vehicleDriveability } from '@/lib/vehicleDamage';
 import { sampleCollisionDamage } from '@/lib/vehicleCollisionDamage';
 import { cancelCruise, resetPlayerDriving } from '@/lib/playerDriving';
 
@@ -34,17 +28,13 @@ export function PracticeVehicleSimulation({runtime,keys,config,zones,onUpdate}:{
     if(!p||!s||state.phase!=='playing') return;
     const dt=world.timestep,pf=frame(p),sf=frame(s);
     previous.current={player:pf,suspect:sf};
-    state.elapsed+=dt; state.cooldown=Math.max(0,state.cooldown-dt);
+    state.elapsed+=dt;
     const grip=WEATHER[config.weather ?? 'clear'].grip;
     applyPlayerForces(p,pf,state.driving,state.playerDamage,keys.current,config.vehicle,grip,dt,pf);
-    if(state.candidate) { applyPitTargetControl(s,sf,state.suspectDamage,grip,dt); return; }
     const core=getVehiclePhysics(s);if(!core)return;
-    const health=vehicleDriveability(state.suspectDamage);
+
     const pp=p.translation(),sp=s.translation();
-    const decision=stepSuspectDecision(state.decision,config.difficulty ?? 'normal',dt,Math.hypot(pp.x-sp.x,pp.z-sp.z),sp.x,8,pp.x-sp.x);
-    const desired=vehicleCanContinue(state.suspectDamage)&&!core.disabled?practiceSpeed(config)*health*Math.max(.2,Math.cos(sf.yaw))*decision.speedScale:0;
-    const targetYaw=Math.atan2(-(decision.offset-sp.x),35);
-    driveVehicleTarget(core,{speed:desired,yawError:normalizeAngle(targetYaw-sf.yaw)},grip,state.suspectDamage,dt,sf);
+    stepPracticeSuspect(state,config,core,snapshot(s),sf,pp,sp,grip,dt);
   });
   useAfterPhysicsStep(world=>{
     const state=runtime.current,p=playerRef.current,s=suspectRef.current;
@@ -56,29 +46,15 @@ export function PracticeVehicleSimulation({runtime,keys,config,zones,onUpdate}:{
     state.player=snapshot(p);
     state.suspect=snapshot(s);
     const contact=physicalContactSample(world,p,s,pf,sf,pre,config.vehicle,true);
-    const previousEpisode=state.contactEpisodes.current;
-    const decision=observeContactEpisode(state.contactEpisodes,contact,state.elapsed,!!state.candidate);
-    if(previousEpisode!==state.contactEpisodes.current)closeContactDiagnostic(state.diagnostics,previousEpisode,state.elapsed);
-    const episode=state.contactEpisodes.current;
-    if(contact&&episode) {
-      if(decision.started||episode.diagnosticId)observeDiagnostic(state.diagnostics,contact,episode,state.elapsed,decision.changed);
-      if(decision.unsafe)state.candidate=null;
-      if(decision.promoted)state.candidate={startYaw:pre.suspect.yaw,startSpeed:Math.hypot(pre.suspect.velocityX,pre.suspect.velocityZ),expires:state.elapsed+V2_PIT.window,contactTime:world.timestep};
-    }
+    const observation=observePitStep(state,state.candidate,contact,pre.suspect,sf,world.timestep);
+    state.candidate=observation.candidate;
+    if(observation.success&&!state.successPresented){state.successPresented=true;state.phase='qualified';}
     let solidContact=false;
     for(let i=0;i<p.numColliders();i++)world.contactPairsWith(p.collider(i),other=>{
       world.contactPair(p.collider(i),other,m=>{if(m.numSolverContacts())solidContact=true;});
     });
     state.driving.touching=solidContact;
     if(solidContact)cancelCruise(state.driving,'碰撞／接觸障礙');
-    const candidate=state.candidate;
-    if(candidate) {
-      if(contact&&!decision.promoted) candidate.contactTime+=world.timestep;
-      const sample=outcomeSample(candidate.startYaw,sf.yaw,candidate.startSpeed,Math.hypot(sf.velocityX,sf.velocityZ),sf.lateralSpeed,candidate.contactTime,candidate.expires-state.elapsed,sf.headingValid);
-      updateDiagnostic(state.diagnostics,sample,state.elapsed,!sf.headingValid||state.elapsed>=candidate.expires);
-      if(sample.success||!sf.headingValid||state.elapsed>=candidate.expires) {state.candidate=null;finishContactEpisode(state.contactEpisodes);}
-      if(sample.success&&!state.successPresented) {state.successPresented=true;state.phase='qualified';}
-    }
     if(outsidePractice(pp,sp)) state.phase='outside';
     lastUi.current+=world.timestep;
     if(state.phase!=='playing') {keys.current.clear();resetPlayerDriving(state.driving,'練習暫停');}

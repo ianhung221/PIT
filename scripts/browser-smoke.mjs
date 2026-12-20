@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { verifySupportUnits } from "./browser-support.mjs";
@@ -152,7 +152,7 @@ try {
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, ${JSON.stringify(weather)});
     select.dispatchEvent(new Event("change", { bubbles: true }));
     const input = document.querySelector('.seed-field input');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "BATCH3-${scene}");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(process.env.PIT_TEST_SEED ?? `BATCH3-${scene}`)});
     input.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await delay(300);
@@ -202,6 +202,7 @@ try {
         if (f.memoizedProps?.runtime?.current?.road || f.memoizedProps?.runtime?.current?.mode==='practice') result.runtime = f.memoizedProps.runtime.current;
         const object = f.stateNode?.object;
         if (object?.name === "procedural-world") result.world = object;
+        if (object?.name === "network-world") result.networkWorld = object;
         if (object?.name === "weather-particles") result.particles = object;
         if (object?.name === "vehicle-mirrors") result.mirrors = object;
         if (f.ref?.current?.setTranslation && !result.bodies.includes(f.ref.current)) result.bodies.push(f.ref.current);
@@ -213,7 +214,83 @@ try {
     console.log("world: inspection", await evaluate(`(() => { const s = window.__pitInspect(); return { runtime: !!s.runtime, world: !!s.world, particles: !!s.particles, mirrors: !!s.mirrors, bodies: s.bodies.length, roads: s.world?.children.length }; })()`));
   }
 
-  if(process.env.PIT_TEST_LONG_CHASE==='true'){
+  if(process.env.PIT_TEST_NATURAL_Q4 === 'true'){
+    await command("Input.dispatchKeyEvent",{type:"keyDown",key:"ArrowUp",code:"ArrowUp"});
+    await evaluate('document.querySelector(".radio-trigger").click()');
+    await delay(150);
+    await evaluate("[...document.querySelectorAll('.radio-wheel>button')].find(b=>b.textContent.includes('協助封鎖嫌犯')).click()");
+    const samples=[];
+    for(let i=0;i<100;i++){
+      await delay(500);
+      samples.push(await evaluate(`(()=>{
+        const r=window.__pitInspect().runtime;
+        return {elapsed:r.elapsed,player:r.player,suspect:r.suspect,supports:r.supports,
+          blockade:r.blockade,radio:r.radioFeedback,command:r.tacticalCommand,result:r.result,
+          assessment:r.control,heldFor:r.heldFor,disabledFor:r.disabledFor,outcome:r.outcome,
+          supportControl:r.supportControl,attempts:r.attempts,pitQualified:r.pitQualified,
+          candidate:!!r.pitCandidate,contactFeedback:r.contactFeedback,
+          lastPit:r.diagnostics?.lastSuccess,events:r.diagnostics?.events?.slice(-12)};
+      })()`));
+      if(process.env.PIT_NATURAL_STEER === 'true'){
+        const {player,suspect}=samples.at(-1);
+        const dx=suspect.x-player.x,dz=suspect.z-player.z;
+        const side=dx*Math.cos(player.yaw)-dz*Math.sin(player.yaw);
+        for(const [key,pressed] of [['ArrowLeft',side < -2],['ArrowRight',side > 2]]){
+          await command("Input.dispatchKeyEvent",{type:pressed?'keyDown':'keyUp',key,code:key});
+        }
+      }
+      if(samples.at(-1).result!=='playing')break;
+    }
+    await command("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowUp",code:"ArrowUp"});
+    await command("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowLeft",code:"ArrowLeft"});
+    await command("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowRight",code:"ArrowRight"});
+    await mkdir('work/natural-q4',{recursive:true});
+    const path=`work/natural-q4/${Date.now()}.json`;
+    await writeFile(path,JSON.stringify({fixture:'Normal mission, continuous acceleration and one Q4 via radio; no injected vehicle positions',samples},null,2),{flag:'wx'});
+    console.log('natural Q4 evidence',path);
+  } else if(process.env.PIT_TEST_REPORT_FIXTURE){
+    const report = JSON.parse(await readFile(process.env.PIT_TEST_REPORT_FIXTURE, 'utf8'));
+    await command("Input.dispatchKeyEvent", {type:"keyDown",key:"p"});
+    await command("Input.dispatchKeyEvent", {type:"keyUp",key:"p"});
+    await delay(300);
+    await evaluate(`(() => {
+      const report=${JSON.stringify(report)};
+      const {runtime:r,bodies}=window.__pitInspect();
+      const saved=[report.vehicles.player,report.vehicles.suspect,...report.vehicles.supports];
+      saved.forEach((item,i)=>{
+        const s=item.state, body=bodies[i];
+        body.setTranslation({x:s.x,y:s.pose.y,z:s.z},true);
+        body.setRotation(s.pose.quaternion,true);
+        body.setLinvel({x:0,y:0,z:0},true);
+        body.setAngvel({x:0,y:0,z:0},true);
+        Object.assign(i===0?r.player:i===1?r.suspect:r.supports[i-2],s,{speed:0,lateralSpeed:0});
+      });
+      Object.assign(r.blockade,report.blockade);
+      r.tacticalCommand=${process.env.PIT_REPORT_Q4_UI === 'true' ? 'null' : "'block-front'"};
+      r.elapsed=report.elapsed;
+    })()`);
+    await command("Input.dispatchKeyEvent", {type:"keyDown",key:"p"});
+    await command("Input.dispatchKeyEvent", {type:"keyUp",key:"p"});
+    if(process.env.PIT_REPORT_Q4_UI === 'true'){
+      await evaluate(`document.querySelector(".radio-trigger").click()`);
+      await delay(150);
+      await evaluate(`[...document.querySelectorAll('.radio-wheel>button')].find(b=>b.textContent.includes('協助封鎖嫌犯')).click()`);
+    }
+    const samples=[];
+    const sampleCount=Number(process.env.PIT_REPORT_SAMPLES??40);
+    for(let i=0;i<sampleCount;i++){
+      await delay(500);
+      samples.push(await evaluate(`(() => {
+        const r=window.__pitInspect().runtime;
+        return {elapsed:r.elapsed,suspect:r.suspect,supports:r.supports,blockade:r.blockade,radio:r.radioFeedback,
+          supportControl:r.supportControl,drivers:r.networkDrivers?.slice(1).map(d=>({turnaroundStopping:d.turnaroundStopping,local:d.local}))};
+      })()`));
+    }
+    await mkdir('work/report-fixture',{recursive:true});
+    const path=`work/report-fixture/${Date.now()}.json`;
+    await writeFile(path,JSON.stringify({fixture:'reported snapshot; positions and partial blockade restored; cars then simulate normally',map:report.map,samples},null,2),{flag:'wx'});
+    console.log('report fixture evidence',path);
+  } else if(process.env.PIT_TEST_LONG_CHASE==='true'){
     await verifyLongChase({evaluate,command,delay,capture,waitFor});
     if(runtimeErrors.length||failedRequests.length)throw Error(JSON.stringify({runtimeErrors,failedRequests}));
   } else if(process.env.PIT_TEST_TURNAROUND==='true'){
@@ -240,14 +317,6 @@ try {
   } else if (process.env.PIT_TEST_VEHICLE_PIT === 'true') {
     if(!worldCheck)throw Error('Vehicle PIT test requires PIT_TEST_WORLD=true');
     await verifyVehiclePit({evaluate,command,delay,capture,waitFor});
-    if (process.env.PIT_COMPARE_AID) {
-      // Test-only: start from actual qualified PIT; bypassing advances the shared
-      // containment timer, so this is not an isolated brake-only experiment.
-      const start=await evaluate(`(() => {const r=window.__pitInspect().runtime;if(${JSON.stringify(process.env.PIT_COMPARE_AID)}==='bypass')r.containmentElapsed=3.2;return r.elapsed;})()`);
-      await waitFor(`window.__pitInspect().runtime.elapsed>=${start+6} || window.__pitInspect().runtime.result!=='playing'`,'pit-recovery-comparison');
-      const result=await evaluate(`(() => {const r=window.__pitInspect().runtime;return {elapsed:r.elapsed,containmentElapsed:r.containmentElapsed,result:r.result,outcome:r.outcome,suspect:r.suspect,supports:r.supports.map(s=>({x:s.x,z:s.z,role:s.role,speed:s.speed}))};})()`);
-      console.log('post-PIT controlled comparison',process.env.PIT_COMPARE_AID,JSON.stringify(result));
-    }
     if(runtimeErrors.length||failedRequests.length)throw Error(`Browser errors: ${[...runtimeErrors,...failedRequests].join('; ')}`);
   } else if (process.env.PIT_TEST_ROLLOVER === 'true') {
     if(!worldCheck)throw Error('Rollover test requires PIT_TEST_WORLD=true');
@@ -345,7 +414,20 @@ try {
       await delay(8000);
       console.log("world: long run", await evaluate(`(() => { const s = window.__pitInspect(); const r = s.runtime; const heights = s.particles ? Array.from(s.particles.geometry.attributes.position.array).filter((_, i) => i % 3 === 1) : []; return { elapsed: r?.elapsed, cars: r ? [r.playerRoadIndex, r.suspectRoadIndex, ...r.supportRoadIndices] : [], loaded: s.world?.children.map(o => Number(o.name.replace("road-segment-", ""))), heightBands: new Set(heights.map(Math.floor)).size }; })()`));
     }
-    const check = await evaluate(`(() => { const s = window.__pitInspect(); const r = s.runtime; if (!r || !s.world) return { ok: false }; const loaded = new Set(s.world.children.map(o => Number(o.name.replace("road-segment-", "")))); const cars = [r.playerRoadIndex, r.suspectRoadIndex, ...r.supportRoadIndices]; const heights = s.particles ? Array.from(s.particles.geometry.attributes.position.array).filter((_, i) => i % 3 === 1) : []; return { ok: cars.every(i => loaded.has(i)) && loaded.size <= 60, heightBands: new Set(heights.map(Math.floor)).size, elapsed: r.elapsed }; })()`);
+    const check = await evaluate(`(() => { const s = window.__pitInspect(); const r = s.runtime; if(r?.road.network){
+      // NET1 uses a single merged road mesh, not streamed road-segment groups.
+      const world=s.networkWorld, cars=[r.player,r.suspect,...r.supports];
+      const heights=s.particles?Array.from(s.particles.geometry.attributes.position.array).filter((_,i)=>i%3===1):[];
+      const road=world?.children[1]?.geometry;
+      if(road&&!road.boundingBox)road.computeBoundingBox();
+      const bounds=road?.boundingBox;
+      const covered=cars.map(car=>!!bounds && car.x>=bounds.min.x && car.x<=bounds.max.x && car.z>=bounds.min.z && car.z<=bounds.max.z);
+      const ok=world?.visible===true && world.children[1]?.visible && road?.attributes.position.count>0 &&
+        covered.every(Boolean) && s.bodies.length===cars.length && r.unitTrace?.length===cars.length &&
+        r.unitTrace.every(u=>u.surfaces?.length===4&&u.surfaces.every(m=>m==='road'||m==='grass'||m==='air'));
+      return {ok,covered,heightBands:new Set(heights.map(Math.floor)).size,elapsed:r.elapsed};
+    }
+    if (!r || !s.world) return { ok: false }; const loaded = new Set(s.world.children.map(o => Number(o.name.replace("road-segment-", "")))); const cars = [r.playerRoadIndex, r.suspectRoadIndex, ...r.supportRoadIndices]; const heights = s.particles ? Array.from(s.particles.geometry.attributes.position.array).filter((_, i) => i % 3 === 1) : []; return { ok: cars.every(i => loaded.has(i)) && loaded.size <= 60, heightBands: new Set(heights.map(Math.floor)).size, elapsed: r.elapsed }; })()`);
     if (!check.ok || (weather !== "clear" && check.heightBands < 16)) throw new Error("World/weather long-run failed: " + JSON.stringify(check));
     await capture("world-" + scene + "-" + weather + "-" + quality);
     console.log("world: verified", JSON.stringify({ scene, weather, quality, ...check }));

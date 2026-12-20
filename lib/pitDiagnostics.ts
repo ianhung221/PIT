@@ -19,7 +19,7 @@ export function contactChecks(c: PhysicalContact): ContactCheck[] {
     check('authorization', '接觸當下授權', c.authorized, c.authorized?'有效':'無效', '一般任務請等待目前授權有效。'),
   ];
 }
-export type OutcomeSample = { yaw: number; speedDrop: number; lateralSpeed: number; contactTime: number; startSpeed: number; remaining: number; success: boolean; reasons: string[] };
+export type OutcomeSample = { progress:number; yaw: number; speedDrop: number; lateralSpeed: number; contactTime: number; startSpeed: number; remaining: number; success: boolean; reasons: string[] };
 export function outcomeSample(startYaw: number, yaw: number, startSpeed: number, speed: number, lateralSpeed: number, contactTime: number, remaining: number, headingValid=true): OutcomeSample {
   const result = physicalPitOutcome(startYaw,yaw,startSpeed,speed,lateralSpeed,contactTime,headingValid);
   const angle = Math.abs(normalizeAngle(yaw-startYaw));
@@ -30,7 +30,7 @@ export function outcomeSample(startYaw: number, yaw: number, startSpeed: number,
   if (drop<.35 && Math.abs(lateralSpeed)<4) reasons.push('減速未達 35% 且側滑未達 4 m/s');
   if (contactTime<V2_PIT.minContactTime) reasons.push('接觸時間不足');
   if (startSpeed<=4) reasons.push('接觸前速度未高於 4 m/s');
-  return { yaw:angle*180/Math.PI,speedDrop:drop,lateralSpeed:Math.abs(lateralSpeed),contactTime,startSpeed,remaining:Math.max(0,remaining),success:result.success,reasons };
+  return { progress:result.progress,yaw:angle*180/Math.PI,speedDrop:drop,lateralSpeed:Math.abs(lateralSpeed),contactTime,startSpeed,remaining:Math.max(0,remaining),success:result.success,reasons };
 }
 export type DiagnosticAttempt = { id:number; at:number; contact:PhysicalContact; checks:ContactCheck[]; classification:ReturnType<typeof classifyPhysicalContact>['classification']; status:'observing'|'rejected'|'evaluating'|'qualified'|'expired'; message:string; sample:OutcomeSample|null };
 export type DiagnosticEvent = { attempt:number; at:number; message:string; evidence:DiagnosticAttempt|null };
@@ -48,13 +48,13 @@ export function beginDiagnostic(d:PitDiagnostics,c:PhysicalContact,at:number) {
   record(d,d.latest.id,at,message);
   return assessed;
 }
-export function updateDiagnostic(d:PitDiagnostics,sample:OutcomeSample,at:number,expired:boolean) {
+export function updateDiagnostic(d:PitDiagnostics,sample:OutcomeSample,at:number,expired:boolean,reason='評估期限已到') {
   const attempt=d.latest;
   if (!attempt || attempt.status!=='evaluating') return;
   attempt.sample=sample;
   if (!sample.success && !expired) return;
   attempt.status=sample.success?'qualified':'expired';
-  attempt.message=sample.success?'有效 PIT 已確認':`評估期限已到：${sample.reasons.join('；')}`;
+  attempt.message=sample.success?'有效 PIT 已確認':`${reason}：${sample.reasons.join('；')}`;
   if(sample.success) d.lastSuccess=structuredClone(attempt);
   record(d,attempt.id,at,attempt.message);
 }

@@ -5,7 +5,7 @@ import { ConvexHullCollider, CuboidCollider, RigidBody } from "@react-three/rapi
 import { useMemo } from "react";
 import type { RoadSection } from "@/lib/roadGeometry";
 import {
-  GROUND_COLLISION_GROUPS, GROUND_HALF_THICKNESS, PRACTICE_SURFACE_Y,
+  GRASS_GROUPS, GROUND_COLLISION_GROUPS, GROUND_HALF_THICKNESS, PRACTICE_SURFACE_Y,
   SHOULDER_SURFACE_Y, groundBounds, roadSupportPrisms,
 } from "@/lib/groundPhysics";
 
@@ -34,7 +34,7 @@ export function PhysicsGround({ sections, height, halfSize = 1250, color = "#454
       <CuboidCollider
         args={[bounds.halfSize[0], GROUND_HALF_THICKNESS, bounds.halfSize[1]]}
         position={[bounds.center[0], surfaceY - GROUND_HALF_THICKNESS, bounds.center[1]]}
-        collisionGroups={GROUND_COLLISION_GROUPS} friction={.7} restitution={.02}
+        collisionGroups={sections?.length?GRASS_GROUPS:GROUND_COLLISION_GROUPS} friction={.7} restitution={.02}
       />
       {road.map((prism, index) => <ConvexHullCollider key={index}
         args={[prism.vertices]} position={prism.position} collisionGroups={GROUND_COLLISION_GROUPS}

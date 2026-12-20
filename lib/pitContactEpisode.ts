@@ -5,17 +5,15 @@ export interface ContactEpisode {
   classification:ContactClassification;counted:boolean;diagnosticId:number;
 }
 export const makeContactEpisodes=()=>({current:null as ContactEpisode|null});
-export function observeContactEpisode(state:ReturnType<typeof makeContactEpisodes>,contact:PhysicalContact|null,at:number,pending=false) {
+export function observeContactEpisode(state:ReturnType<typeof makeContactEpisodes>,contact:PhysicalContact|null,at:number) {
   if(state.current&&at-state.current.lastAt>=CONTACT_EPISODE.separation-1e-8) state.current=null;
   const result={started:false,damage:false,promoted:false,unsafe:false,countAttempt:false,changed:false,assessment:contact?classifyPhysicalContact(contact):null};
   if(!contact) return result;
   if(!state.current) {
-    state.current={startedAt:at,lastAt:at,status:pending?'done':'observing',classification:'scrape',counted:false,diagnosticId:0};
-    if(pending)return result;
+    state.current={startedAt:at,lastAt:at,status:'observing',classification:'scrape',counted:false,diagnosticId:0};
     result.started=true;result.damage=true;result.changed=true;
   }
   const e=state.current;e.lastAt=at;
-  if(!e.diagnosticId&&!result.started&&e.status==='done') return result;
   const classification=result.assessment!.classification;
   if(e.status==='locked')return result;
   if(classification==='unsafe'||classification==='excessive') {

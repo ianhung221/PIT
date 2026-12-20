@@ -1,9 +1,11 @@
+import type {VehicleDamage} from '../types/game.ts';
+import type {Surface} from './vehicleCapability.ts';
 import type { CarSnapshot } from '../types/game.ts';
 import type { RoadNetwork } from './roadNetwork.ts';
 import {networkGeometry,surfacePolygon} from './networkGeometry.ts';
 import {VEHICLES,SUSPECT} from './gameConfig.ts';
 
-export type DrivingCar=CarSnapshot & {model?:keyof typeof VEHICLES|'suspect';id?:string};
+export type DrivingCar=CarSnapshot & {model?:keyof typeof VEHICLES|'suspect';id?:string;damage?:VehicleDamage;surfaces?:readonly Surface[]};
 export interface DrivingBox {x:number;z:number;halfX:number;halfZ:number;yaw:number;id?:string}
 export const dimensions=(car:DrivingCar)=>car.model==='suspect'?SUSPECT:VEHICLES[car.model??'patrol'];
 export const carBox=(car:DrivingCar,padding=0):DrivingBox=>({x:car.x,z:car.z,yaw:car.yaw,halfX:dimensions(car).width/2+padding,halfZ:dimensions(car).length/2+padding});

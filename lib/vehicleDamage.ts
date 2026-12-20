@@ -28,6 +28,10 @@ export function applySeverityDamage(current:VehicleDamage,impact:ImpactInput,sev
   const next = { ...current };
   next.body = clampHealth(next.body - severity * .5);
   next.alignment = clampHealth(next.alignment - severity * (wheelHit ? .72 * cornerWheelWeight : .28));
+  if(wheelHit){
+    const bias=(current.pull??0)+(left?-1:1)*(current.alignment-next.alignment);
+    next.pull=Math.max(-1,Math.min(1,bias));
+  }
   if (front) {
     next.engine = clampHealth(next.engine - severity * .62 * frontWeight);
     next.cooling = clampHealth(next.cooling - severity * .8 * frontWeight);
@@ -54,24 +58,25 @@ export function vehicleCanContinue(damage: VehicleDamage): boolean {
 }
 
 export function playerVehicleStatus(damage: VehicleDamage) {
-  const driveable=vehicleCanContinue(damage), steeringAuthority=damage.steering*damage.alignment;
+  const driveable=vehicleCanContinue(damage), steeringAuthority=damage.steering;
   const faults:string[]=[];
   if(damage.engine<=.16) faults.push('引擎失能');
   if(damage.steering<=.2) faults.push('轉向系統嚴重受損');
   else if(steeringAuthority<.5) faults.push('轉向能力受損');
-  if(damage.alignment<=.001) faults.push('車輪定位失效，無法轉向');
+  if(damage.alignment<=.001) faults.push('車輪定位嚴重受損，穩定性降低');
   if(!driveable&&!faults.length) faults.push('整體車況不足');
   return {driveable,steeringAuthority,health:vehicleDriveability(damage),
     reason:driveable?(faults.join('；')||'自車可正常駕駛'):`動力不可用：${faults.join('；')}；可煞車，P 暫停後可返回設定`};
 }
 
 export function vehicleCanPerformDriving(damage:VehicleDamage):boolean {
-  return vehicleCanContinue(damage)&&damage.steering*damage.alignment>.2;
+  return vehicleCanContinue(damage)&&damage.steering>.2;
 }
 export function vehicleFaultSummary(damage:VehicleDamage,rolloverDisabled=false):string {
   if(rolloverDisabled)return '穩定翻覆，動力不可用';
   if(!vehicleCanContinue(damage))return '動力失能';
   if(!vehicleCanPerformDriving(damage))return '轉向嚴重受損，動力可用';
-  if(damage.steering*damage.alignment<.5)return '轉向受損';
+  if(damage.steering<.5)return '轉向受損';
+  if(damage.alignment<.5)return '定位受損，穩定性降低';
   return '動力及轉向可用';
 }

@@ -1,6 +1,7 @@
 // Start from a reproducible moving formation, then let actual Rapier contact and
 // the production PIT evaluator decide the outcome. Never inject pitQualified.
 import { stageControlParking } from "./browser-control.mjs";
+import { mkdir, writeFile } from "node:fs/promises";
 export async function verifyPitSupport({ evaluate, command, delay, capture }) {
   const mode = process.env.PIT_TEST_CONTACT ?? "effective";
   const positive=mode==='effective'||mode==='continuous';
@@ -25,7 +26,7 @@ export async function verifyPitSupport({ evaluate, command, delay, capture }) {
     place(0,2.05,${mode === "center" ? 0 : mode === 'continuous' ? -4.5 : -3.9},16);place(1,0,0,12);place(2,-3,-18,12);place(3,2.8,-30,10);
     bodies[0].setLinvel({x:-Math.sin(seg.yaw)*16-Math.cos(seg.yaw)*7,y:0,z:-Math.cos(seg.yaw)*16+Math.sin(seg.yaw)*7},true);
     s.playerRoadIndex=1;s.suspectRoadIndex=1;s.supportRoadIndices=[1,1];
-    s.elapsed=0;s.commandAt=0;s.collisionCooldown=0;
+    s.elapsed=0;s.commandAt=0;
   })()`);
   if (mode !== "unauthorized" && !await evaluate(`window.__pitInspect().runtime.authorizationRequested`)) throw new Error("Q1 did not register continuous authorization request");
   await evaluate(`document.querySelector('.debrief-actions button').click()`);
@@ -36,11 +37,12 @@ export async function verifyPitSupport({ evaluate, command, delay, capture }) {
   await delay(1800);
   await command("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft" });
   await command("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp" });
-  const stages = new Set(); let contact = false, qualified = false, final;
+  const stages = new Set(), samples=[]; let contact = false, qualified = false, final;
   for (let i = 0; i < 160; i++) {
     await delay(250);
-    final = await evaluate(`(() => {const s=window.__pitInspect().runtime;return {attempts:s.attempts,qualified:s.pitQualified,contacts:s.successfulContacts,candidate:!!s.pitCandidate,pit:s.pit,phase:s.blockade.phase,heldFor:s.heldFor,outcome:s.outcome,command:s.tacticalCommand,result:s.result,suspect:s.suspect,supports:s.supports,feedback:s.contactFeedback,events:s.eventLog.slice(0,6)}})()`);
+    final = await evaluate(`(() => {const s=window.__pitInspect().runtime;return {attempts:s.attempts,qualified:s.pitQualified,contacts:s.successfulContacts,candidate:!!s.pitCandidate,pit:s.pit,phase:s.blockade.phase,blockade:s.blockade,supportControl:s.supportControl,player:s.player,heldFor:s.heldFor,outcome:s.outcome,command:s.tacticalCommand,result:s.result,suspect:s.suspect,supports:s.supports,feedback:s.contactFeedback,unsafe:s.unsafeContacts,events:s.eventLog}})()`);
     contact ||= final.candidate || final.attempts > 0; qualified ||= final.qualified || final.contacts > 0; stages.add(final.phase);
+    samples.push(final);
     if (i % 8 === 0) console.log("pit-support: sample", {attempts:final.attempts,qualified:final.qualified,pit:final.pit,phase:final.phase,result:final.result,feedback:final.feedback});
     if (!positive && i >= 12) break;
     if (!qualified && i >= 16 && !final.candidate) break;
@@ -73,14 +75,20 @@ export async function verifyPitSupport({ evaluate, command, delay, capture }) {
       await capture("pit-stable-hold");return;
     }
     if (final.outcome === "escaped-containment") break;
-    if (final.result !== "playing" || (qualified && (final.phase === "holding" || (final.phase === "missed" && process.env.PIT_TEST_ESCAPE !== "true")))) break;
+    if (final.result !== "playing" || (qualified && final.phase === "holding" && process.env.PIT_TEST_FULL_OBSERVATION !== "true")) break;
   }
   await capture("pit-support-contact");
+  await mkdir('work/pit-support', {recursive:true});
+  const path=`work/pit-support/${Date.now()}.json`;
+  await writeFile(path,JSON.stringify({fixture:'arranged starting positions, real physics and PIT evaluation',samples},null,2),{flag:'wx'});
+  console.log('pit-support evidence',path);
   console.log("pit-support: outcome", {contact,qualified,stages:[...stages],final});
   if (!positive) {
     const expected = mode === "center" ? "scrape" : "unsafe";
     // An unsafe contact must never earn PIT credit. A later genuine disabled
     // stop may still end the mission under the independent control rules.
+    // Radio traffic can push the classification beyond the first six entries.
+    if (mode === 'unauthorized' && !(final.unsafe > 0)) throw new Error('Missing recorded unsafe contact');
     if (qualified || final.contacts || !final.events.some(e => expected === "scrape" ? e.includes("一般碰撞") : e.includes("未授權"))) throw new Error("Invalid physical contact was accepted or never classified: " + mode);
     return;
   }

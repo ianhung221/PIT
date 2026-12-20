@@ -52,3 +52,12 @@ test('spatial road lookup matches exhaustive search near cell borders, offroad a
   }
  }
 });
+
+test('51A8: a fix near the reverse end of a connector does not require a regional loop',()=>{
+ const n=generateNetwork('NET1:PIT-20261219-6CC2');
+ const car=([x,z,yaw])=>({x,z,yaw,speed:0,lateralSpeed:0});
+ const route=navigationRoute(n,car([800.29943848,496.42541504,-3.14153660]),{source:'report',observedAt:100,position:car([823.30621338,565.47454834,0.83810424])});
+ assert.equal(route.status,'route');
+ const distance=route.points.reduce((sum,p,i,a)=>i?sum+Math.hypot(p.x-a[i-1].x,p.z-a[i-1].z):0,0);
+ assert.ok(distance>400&&distance<550);
+});

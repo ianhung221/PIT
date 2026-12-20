@@ -1,6 +1,6 @@
 import {networkIndex,type RoadNetwork} from './roadNetwork.ts';
 import {locateRoad,type RoadLocation} from './roadLocation.ts';
-import {shortestRoute,returningRoute,routePoints,type DirectedRoad} from './roadRouting.ts';
+import {approachRoad,routePoints,type DirectedRoad} from './roadRouting.ts';
 import type {CarSnapshot} from '../types/game.ts';
 
 // Navigation only receives disclosed information. Future last-report mode can
@@ -15,8 +15,7 @@ export function navigationRoute(network:RoadNetwork,player:CarSnapshot,fix:Navig
  if(first.edge===last.edge&&first.from===last.from&&target.distance>=location.distance)route=[first];
  else{
   const excluded=new Set([first.edge,last.edge]);
-  const middle=first.edge===last.edge&&first.to===last.from?returningRoute(network,first.to,excluded):shortestRoute(network,first.to,last.from,excluded);
-  route=middle?[first,...middle,last]:null;
+  route=approachRoad(network,first,last,target.distance,excluded);
  }
  if(!route)return {...empty,status:'blocked' as const};
  const index=networkIndex(network),all=routePoints(network,route);

@@ -1,5 +1,6 @@
 "use client";
 
+import {recordCamera} from '../../lib/driveTrace';
 import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef, type MutableRefObject } from "react";
 import * as THREE from "three";
@@ -8,7 +9,7 @@ import { driverCameraFrame } from "@/lib/vehicleCamera";
 import { computeHelicopterFrame } from "@/lib/cameraMath";
 import type { CarSnapshot } from "@/types/game";
 
-type CameraRuntime = { player: CarSnapshot; suspect: CarSnapshot; supports?: CarSnapshot[] };
+type CameraRuntime = { elapsed?:number;result?:string; driving?:object; player: CarSnapshot; suspect: CarSnapshot; supports?: CarSnapshot[] };
 
 export function CameraRig({ runtime, mode, keys, vehicle="patrol" }: {
   runtime: MutableRefObject<CameraRuntime>;
@@ -23,10 +24,17 @@ export function CameraRig({ runtime, mode, keys, vehicle="patrol" }: {
   const helicopterTarget = useMemo(() => new THREE.Vector3(), []);
   const helicopterHeight = useRef<number>(CAMERA_SETTINGS.helicopterMinHeight);
   const helicopterYaw = useRef(0);
+  const previousTarget=useMemo(()=>new THREE.Vector3(),[]);
+  const intermediate=useMemo(()=>new THREE.Vector3(),[]);
+  const lastSimulationTime=useRef<number|undefined>(undefined);
   const previousMode = useRef<CameraMode | null>(null);
 
   useFrame((_, dt) => {
+    const {elapsed,result}=runtime.current;
+    const previousTime=lastSimulationTime.current;
+    lastSimulationTime.current=elapsed;
     const car = runtime.current.player;
+
     const suspect = runtime.current.suspect;
     const forwardX = -Math.sin(car.yaw), forwardZ = -Math.cos(car.yaw);
     const baseY=car.pose?.y??.02;
@@ -76,9 +84,24 @@ export function CameraRig({ runtime, mode, keys, vehicle="patrol" }: {
       desired.set(car.x - forwardX * 8, baseY+3.5, car.z - forwardZ * 8);
       look.set(car.x + forwardX * 8, baseY+.65, car.z + forwardZ * 8);
     }
-    camera.position.lerp(desired, 1 - Math.exp(-dt * (mode === "auto" ? 2.8 : 5)));
+    // In chase view advance the filter on the same clock as the visible car.
+    // Replay a catch-up frame as evenly spaced targets at the original 60 Hz.
+    const steps=elapsed!==undefined&&previousTime!==undefined?Math.round((elapsed-previousTime)*60):-1;
+    if(mode==='chase'&&previousMode.current==='chase'&&result==='playing'&&steps>=0&&steps<=30){
+      for(let i=1;i<=steps;i++){
+        intermediate.lerpVectors(previousTarget,desired,i/steps);
+        camera.position.lerp(intermediate,1-Math.exp(-5/60));
+      }
+    }else camera.position.lerp(desired, 1 - Math.exp(-dt * (mode === "auto" ? 2.8 : 5)));
+    previousTarget.copy(desired);
     camera.lookAt(look);
     previousMode.current = mode;
+  });
+  // Sample after all camera branches (including driver/rear early returns).
+  useFrame(()=>{
+    const driving=runtime.current.driving;
+    const {w,x,y,z}=camera.quaternion;
+    if(driving)recordCamera(driving,Math.atan2(2*(w*y+x*z),1-2*(x*x+y*y)));
   });
   return null;
 }

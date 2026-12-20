@@ -1,3 +1,4 @@
+import {advanceArc,reachableArc} from './maneuverArc.ts';
 import type {RoadNetwork} from './roadNetwork.ts';
 import {carBox,drivingPoint,nearbyDrivingObjects,type DrivingCar,type DrivingBox} from './drivingObservation.ts';
 import {vehiclePhysicsConfig} from './vehiclePhysicsConfig.ts';
@@ -16,7 +17,8 @@ const prepareObstacle=(box:DrivingBox):PreparedObstacle=>{
 /** Short car-shaped forward/reverse arcs, not a point path or chassis motor.
  * Search is bounded and only used after a low-speed approach stalls. */
 export function* createIncidentSearch(network:RoadNetwork,car:DrivingCar,goal:Pose,incident:Pose,neighbors:DrivingCar[],maxNodes=5000,withinSurface?:(box:DrivingBox)=>boolean,goalWeight=1.3):Generator<number,IncidentManeuver|null,void>{
- const rear=vehiclePhysicsConfig(car.model??'patrol').rearZ;
+ const {rear,min,max,enabled}=reachableArc(car,1);
+ if(!enabled||min>=max)return null;
  const objects=nearbyDrivingObjects(network,incident,36);
  const obstacles=[...objects,...neighbors.map(c=>carBox(c,.2))].map(prepareObstacle);
  const footprint=carBox(car,.35);
@@ -41,14 +43,12 @@ export function* createIncidentSearch(network:RoadNetwork,car:DrivingCar,goal:Po
   }
   if(node.cost>65)continue;
   const shortArcs=distance(node.pose,goal)<5;
-  for(const gear of [1,-1] as const)for(const curvature of [0,-.2,.2,-.1,.1]){
+  for(const gear of [1,-1] as const)for(const curvature of [0,min,max,min/2,max/2]){
    let p=node.pose;const arc:ManeuverPoint[]=[];
    // The short candidates are prefixes of the same eight-step swept arc.
    // Check each pose once; copy a prefix only when it enters the frontier.
    for(let i=0;i<8;i++){
-    const ds=gear*.25,da=ds*curvature;
-    const axle=drivingPoint(p,0,-rear),yaw=angle(p.yaw+da);
-    p={x:axle.x-Math.sin(p.yaw+da/2)*ds-Math.sin(yaw)*rear,z:axle.z-Math.cos(p.yaw+da/2)*ds-Math.cos(yaw)*rear,yaw};
+    p=advanceArc(p,gear*.25,curvature,rear);
     if(!clear(p))break;arc.push({...p,gear});
     const steps=i+1;
     if(steps!==8&&!(shortArcs&&(steps===2||steps===4)))continue;

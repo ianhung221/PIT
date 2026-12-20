@@ -4,7 +4,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 /** Only starting poses/velocities are arranged; Q5 and all later driving are real. */
 export async function verifyBrowserTurnaround({evaluate,command,delay,capture}){
  const samples=[];
- const read=async label=>{const r=await evaluate(`(()=>{const r=window.__pitInspect().runtime,d=r.networkDrivers[1];return {elapsed:r.elapsed,result:r.result,player:r.player,suspect:r.suspect,support:r.supports[0],formation:r.networkSupport,turn:d.turnaround,notice:d.turnaroundReason,blocked:d.blocked};})()`);samples.push({label,...r});return r;};
+ const read=async label=>{const r=await evaluate(`(()=>{const r=window.__pitInspect().runtime,d=r.networkDrivers[1];return {elapsed:r.elapsed,result:r.result,player:r.player,suspect:r.suspect,support:r.supports[0],peer:r.supports[1],controls:r.supportControl,formation:r.networkSupport,turn:d.turnaround,notice:d.turnaroundReason,blocked:d.blocked};})()`);samples.push({label,...r});return r;};
  const tap=async key=>{await command('Input.dispatchKeyEvent',{type:'keyDown',key});await command('Input.dispatchKeyEvent',{type:'keyUp',key});};
  try{
   await evaluate(`document.querySelector('.radio-trigger').click()`);await delay(100);

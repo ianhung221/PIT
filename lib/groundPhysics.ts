@@ -2,6 +2,10 @@ import type { RoadSection } from "./roadGeometry.ts";
 
 // Membership bits identify supports independently of chassis and guardrail contacts.
 export const GROUND_COLLISION_GROUPS = (1 << 16) | 0xffff;
+// Keep the ground bit for suspension rays and roof contacts. Extra membership
+// bits classify surfaces and discrete obstacles without a global handle cache.
+export const GRASS_GROUPS = GROUND_COLLISION_GROUPS | (8 << 16);
+export const OBJECT_GROUPS = (20 << 16) | 0xffff;
 export const BARRIER_COLLISION_GROUPS = (4 << 16) | 0xffff;
 export const ROAD_SURFACE_Y = -.505;
 export const SHOULDER_SURFACE_Y = -.6;

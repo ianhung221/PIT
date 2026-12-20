@@ -9,12 +9,98 @@ import {makeDamageEpisodes,sampleCollisionDamage} from '../lib/vehicleCollisionD
 import {pristineDamage} from '../lib/vehicleDamage.ts';
 import {readVehicleFrame} from '../lib/vehiclePose.ts';
 import {generateNetwork} from '../lib/networkGenerator.ts';
-import {chaseRoute,makeNetworkDriver} from '../lib/networkPursuit.ts';
+import {chaseRoute,escapeRoute,makeNetworkDriver} from '../lib/networkPursuit.ts';
+import {makeNetworkSupport,stepNetworkSupport} from '../lib/networkSupport.ts';
 import {vehicleSpawnHeight} from '../lib/vehiclePhysicsConfig.ts';
 import {carBox,drivingFootprintOnRoad,localIncidentFootprintClear} from '../lib/drivingObservation.ts';
 const network={version:1,seed:'CONTAIN',code:'NET1:CONTAIN',nodes:[{id:'a',x:0,z:100,radius:16},{id:'b',x:0,z:-300,radius:16}],edges:[{id:'ab',a:'a',b:'b',length:400,width:16,biome:'country'}],objects:[],towns:[],bounds:{minX:-100,maxX:100,minZ:-350,maxZ:150},spawn:{edge:'ab',from:'a',distance:50}};
 const road={network,segments:[],seed:'CONTAIN',code:'NET1:CONTAIN'};
 const car=(x,z)=>({x,z,yaw:0,speed:0,lateralSpeed:0});
+
+test('opposite pass keeps an aligned tracker without declaring takeover',()=>{
+ const state=makeNetworkSupport(),player={...car(-2,20),yaw:Math.PI,speed:15};
+ const suspect={...car(2,-40),speed:15},supports=[car(2,-10),car(2,0)];
+ const input={network,player,suspect,supports,available:[true,true],playerAvailable:true,command:null,commandAt:0,grip:1,dt:1/60};
+ const formation=stepNetworkSupport(state,input);
+ assert.equal(formation.leader,null);
+ assert.equal(formation.slots[0].target,suspect);
+ assert.equal(formation.slots[1].target,supports[0]);
+ assert.equal(stepNetworkSupport(state,{...input,command:'prepare-pit',commandAt:1}).slots[0].target,player);
+ player.yaw=Math.PI/2;
+ assert.equal(stepNetworkSupport(makeNetworkSupport(),input).slots[0].target,player);
+});
+
+test('a spare covers an observed exit once and stops when the exit changes',()=>{
+ const b=makeBlockade(),s=car(0,0),p=car(0,-5.1),u=[car(6,16),car(0,5.1)];
+ const input={road,index:0,suspect:s,player:p,supports:u,assessment:{status:'open',exit:{x:6,z:0}},dt:1/60};
+ const tick=()=>{
+  stepBlockade(b,input);
+  return blockadeControl(b,0,u[0],s,[p,s,u[1]],road,1/60,1)?.speed;
+ };
+ for(let i=0;i<30;i++)stepBlockade(b,input);
+ assert.equal(b.frontUnit,0);assert.equal(b.playerCovered[0],true);
+ b.settled[1]=2; // controlled guard, no mission success injected
+ let moved=false;
+ for(let i=0;i<300;i++)if(tick()>0){moved=true;break;}
+ assert.ok(moved);assert.equal(b.phase,'holding');
+ u[0].z-=2;input.assessment.exit={x:-6,z:0};
+ for(let i=0;i<300;i++)assert.equal(tick(),0);
+ assert.equal(b.settled[1],2);
+});
+
+test('a short adjustment preserves assignment but leaving clears it',()=>{
+ const b=makeBlockade(),player=car(0,-5.1);
+ const input={road,index:0,suspect:car(0,0),supports:[car(0,-20),car(0,18)],player,dt:1/60,available:[false,true]};
+ for(let i=0;i<30;i++)stepBlockade(b,input);
+ player.speed=1;
+ for(let i=0;i<20;i++){player.z-=1/60;stepBlockade(b,input);}
+ assert.equal(b.phase,'approaching');assert.equal(b.playerCovered[0],true);
+ player.z=-15;stepBlockade(b,input);
+ assert.equal(b.phase,'missed');
+});
+
+test('off-road recovery rejoins the lane but rejects an intervening wall',async()=>{
+ await RAPIER.init();
+ for(const wall of [false,true]){
+  const map=wall?{...network,objects:[{id:'wall',kind:'building',x:14,z:-30,halfX:1,halfZ:10,height:3,color:'#000'}]}:network;
+  const sim=physicalWorld('suspect'),d=makeNetworkDriver('r5');
+  try{
+   installNetwork(sim,map);sim.vehicle.body.setTranslation({x:23,y:-.315,z:-30},true);
+   for(let f=0;f<420;f++){
+    const t=escapeRoute(map,d,physicsSnapshot(sim.vehicle),f/60,1,0,[],'advanced');
+    driveVehicleTarget(sim.vehicle,t,1);sim.world.step();
+   }
+   const s=physicsSnapshot(sim.vehicle);
+   if(wall)assert.ok(s.x>22&&Math.abs(s.speed)<.2);
+   else assert.ok(Math.abs(s.x)<5&&s.z<-40);
+  }finally{sim.dispose();}
+ }
+});
+
+test('unobstructed rear approach hands off without a stop at the incident boundary',async t=>{
+ await RAPIER.init();
+ for(const [z,limit] of [[25,7],[52,11.68],[85,13.33]]){
+  const sim=physicalWorld('suspect');
+  try{
+   installNetwork(sim,network);
+   const s=sim.vehicle,p=sim.add('patrol',2.7,-5.1),v=sim.add('suv',2.7,z),b=makeBlockade(),d=makeNetworkDriver('r5');
+   s.body.setTranslation({x:2.7,y:-.315,z:0},true);
+   let held=null;
+   for(let f=0;f<900;f++){
+    const [c,y,u]=[s,p,v].map(physicsSnapshot),nb=[c,y];
+    stepBlockade(b,{road,index:0,suspect:c,player:y,supports:[car(-5,-30),u],available:[false,true],dt:1/60});
+    const rt=chaseRoute(network,d,{...u,model:'suv'},c,f/60,1,22,nb,false,false);
+    const m=blockadeControl(b,1,u,c,nb,road,1/60,1);
+    const target=m??(waitForBlockadeRetry(b,u,c)?{speed:0,yawError:0}:rt);
+    if(z>25&&u.z<30&&u.z>12)assert.ok(u.speed>.5);
+    for(const w of [p,s])driveVehicleTarget(w,{speed:0,yawError:0},1);
+    driveVehicleTarget(v,target,1);sim.world.step();
+    if(b.phase==='holding'){held=f/60;break;}
+   }
+   t.diagnostic(JSON.stringify({z,held}));assert.ok(held!==null&&held<limit);
+  }finally{sim.dispose();}
+ }
+});
 
 test('a close support yields once, stops for moving traffic, and clears on cancellation',()=>{
  const map=generateNetwork('BATCH3-HIGHWAY');
@@ -478,6 +564,22 @@ test('02 drives into the alternative slot with a stationary vehicle behind it',a
    assert.ok(held);
   }finally{sim.dispose();}
  }
+});
+
+test('Q4: exhausted parking waits for an actual opening before retrying',()=>{
+ const state=makeBlockade(),suspect={...car(0,0),model:'suspect'},self=car(3,15),player=car(0,-4.4),other=car(0,5);
+ Object.assign(state,{phase:'approaching',anchor:{...suspect,front:5.5,rear:5.5},frontUnit:1,playerCovered:[true,false],maneuverAttempts:[2,0],planningSpent:[15,0]});
+ const step=()=>blockadeControl(state,0,self,suspect,[suspect,player,other],road,1/60,1);
+ assert.equal(step().speed,0);
+ const wait=state.occupiedAt?.[0];
+ assert.ok(wait);
+ other.z=4.2;
+ step();
+ assert.equal(state.occupiedAt[0],wait);
+ other.z=2;
+ step();
+ assert.equal(state.maneuverAttempts[0],0);
+ assert.ok(state.planningSpent[0]<1);
 });
 
 test('occupied slots stay idle until the blocking vehicle moves clear',()=>{

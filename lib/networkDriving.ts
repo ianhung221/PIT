@@ -10,7 +10,12 @@ function metrics(points:RoutePoint[]){
  routeMetrics.set(points,value);return value;
 }
 /** Steering/speed targets only; the shared wheel physics still moves the chassis. */
-export function followNetworkRoute(car:CarSnapshot,points:RoutePoint[],progress:RouteProgress,grip=1,laneOffset=0,cruiseBoost=0){
+const cornerProfiles = {
+ basic: { speedBonus: 0, headingBonus: 0 },
+ normal: { speedBonus: 1, headingBonus: 2 },
+ advanced: { speedBonus: 2, headingBonus: 6 },
+};
+export function followNetworkRoute(car:CarSnapshot,points:RoutePoint[],progress:RouteProgress,grip=1,laneOffset=0,cruiseBoost=0,cornerMode:keyof typeof cornerProfiles='basic'){
  if(points.length<2)return {speed:0,yawError:0,remaining:0,deviation:Infinity};
  const geometry=metrics(points);
  let nearest=progress.index,best=Infinity,along=0;
@@ -28,8 +33,9 @@ export function followNetworkRoute(car:CarSnapshot,points:RoutePoint[],progress:
   if(remainingLook<=length){const t=start+(1-start)*remainingLook/Math.max(.001,length);target={x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t,speed:a.speed};break;}
   remainingLook-=length;
  }
- const pace=(p:RoutePoint)=>p.speed+(p.speed>=14?cruiseBoost:0);
- const key=`${grip}:${cruiseBoost}`,speeds=geometry.speeds.get(key)??[];
+ const profile=grip>=1 ? cornerProfiles[cornerMode] : cornerProfiles.basic;
+ const pace=(p:RoutePoint)=>p.speed+(p.turning ? profile.speedBonus : p.speed>=14 ? cruiseBoost : 0);
+ const key=`${grip}:${cruiseBoost}:${cornerMode}`,speeds=geometry.speeds.get(key)??[];
  if(!geometry.speeds.has(key))geometry.speeds.set(key,speeds);
  if(speeds[nearest]===undefined){
   let planned=pace(points[nearest]),distance=0;
@@ -44,7 +50,33 @@ export function followNetworkRoute(car:CarSnapshot,points:RoutePoint[],progress:
  if(nearest>points.length-8)speed=Math.min(speed,Math.sqrt(Math.max(0,remaining-2)*4));
  if(points[nearest].speed>=14&&target.speed>=14&&laneOffset){const a=points[nearest],b=points[nearest+1],length=Math.hypot(b.x-a.x,b.z-a.z);if(length>.01)target={...target,x:target.x-(b.z-a.z)/length*laneOffset,z:target.z+(b.x-a.x)/length*laneOffset};}
  const yawError=angle(Math.atan2(-(target.x-car.x),-(target.z-car.z))-car.yaw);
- speed=Math.min(speed,Math.max(3,12/(1+Math.abs(yawError)*3))+(Math.abs(yawError)<.12?25:0));
+ const aligned=Math.abs(yawError)<.12;
+ const straightLimit=25+Math.max(0,cruiseBoost-4);
+ // Heading error is expected on a curve. Fade the allowance as tracking deteriorates.
+ const tracking=points[nearest].turning
+   ? clamp(Math.min((1.5-best)/.35,(.65-Math.abs(yawError))/.1),0,1)
+   : 0;
+ const headingLimit=(12+profile.headingBonus*tracking)/(1+Math.abs(yawError)*3);
+ speed=Math.min(speed,Math.max(3,headingLimit)+(aligned?straightLimit:0));
  if(best>12)speed=Math.min(speed,5);
+ if (cornerMode==='advanced' && grip>=1 && best<2 && Math.abs(yawError)<.75 && nearest<points.length-8) {
+   // Use continuous distance to the tangent so braking does not jump at road samples.
+   let entry=nearest;
+   let distance=-along*geometry.segments[nearest].length;
+   while (entry<points.length-1 && !points[entry].wideTurn && distance<45) {
+     if (points[entry].turning) break;
+     distance+=geometry.segments[entry++].length;
+   }
+   const exiting=!points[nearest].wideTurn && points[nearest-1]?.wideTurn;
+   if (exiting || points[entry].wideTurn) {
+     const blend=clamp(Math.min((2-best)/.5,(.75-Math.abs(yawError))/.15,
+       exiting ? (1-along)*3 : (45-distance)/10),0,1);
+     const turnSpeed=11;
+     const approach=Math.sqrt(turnSpeed**2+10*Math.max(0,distance));
+     const desired=exiting ? speeds[nearest] : Math.min(approach, 15+cruiseBoost);
+     speed+=blend*(desired-speed);
+     return {speed,yawError:yawError*(1+.7*blend),remaining,deviation:best};
+   }
+ }
  return {speed,yawError,remaining,deviation:best};
 }

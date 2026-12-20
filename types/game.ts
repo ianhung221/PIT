@@ -1,7 +1,7 @@
 import type { CameraMode, MissionConfig, SceneId } from "../lib/gameConfig.ts";
 import type { RoadNetwork } from '../lib/roadNetwork.ts';
 
-export type MissionOutcome = "playing" | "contained" | "disabled" | "stopped-mobile" | "recovered" | "escaped-containment" | "unsafe-pit" | "failed" | "paused";
+export type MissionOutcome = "playing" | "contained" | "practical" | "disabled" | "stopped-mobile" | "recovered" | "escaped-containment" | "unsafe-pit" | "failed" | "paused";
 export type PursuitRole = "primary" | "secondary" | "tertiary" | "containment-front" | "containment-rear" | "unavailable";
 export type RadioCommand = "request-pit" | "prepare-pit" | "move-up" | "block-front" | "take-primary" | "terminate";
 export type PitAuthorization = "unknown" | "authorized" | "hold" | "denied" | "terminate";
@@ -27,7 +27,7 @@ export interface CarSnapshot { x: number; z: number; yaw: number; speed: number;
 export interface VehicleDamage {
   engine: number; cooling: number; steering: number;
   frontLeftGrip: number; frontRightGrip: number; rearLeftGrip: number; rearRightGrip: number;
-  alignment: number; body: number;
+  alignment: number; body: number; pull?: number;
 }
 
 export interface RoadSegment {

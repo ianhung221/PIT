@@ -1,25 +1,31 @@
+import {advanceArc} from './maneuverArc.ts';
 import { SUSPECT, vehicleColliderStrips, type VehicleId } from "./gameConfig.ts";
-import { chassisShapes } from './vehiclePhysicsConfig.ts';
+import {drivingPoint,relativePosition} from "./drivingObservation.ts";
+import { chassisShapes,vehiclePhysicsConfig } from './vehiclePhysicsConfig.ts';
 import { normalizedVehicleQuaternion, snapshotQuaternion } from './vehiclePose.ts';
 import type { CarSnapshot } from "../types/game.ts";
 import type { RoadPoint, RoadSection } from "./roadGeometry.ts";
 
 type Point = RoadPoint;
 type Polygon = Point[];
-export interface ControlCar extends CarSnapshot { model: VehicleId | "suspect"; angularSpeed: number }
+export interface ControlCar extends CarSnapshot { id?:string; available?:boolean; vertical?:number; model: VehicleId | "suspect"; angularSpeed: number }
 export interface ControlAssessment {
+  exit?:Point;
   status: "moving" | "open" | "blocked" | "uncertain";
   reason: string;
   nodes: number;
+  noFirstStep?: boolean;
 }
-export const CONTROL = { speed: .65, disabledSpeed:.2, disabledVerticalSpeed:.15, blockerSpeed: .45, angularSpeed: .12, hold: 1.2, disabledHold: 1.2, interval: .1, maxNodes: 180, step: .75, radius: 4.5, escapeDistance: 6 } as const;
+export const CONTROL = { speed: .65, disabledSpeed:.2, disabledVerticalSpeed:.15, blockerSpeed: .45, angularSpeed: .12, hold: 1.2, disabledHold: 1.2, interval: .1, maxNodes: 180, step: .75, escapeDistance: 6 } as const;
 export function isDisabledVehicleSettled(input:{x:number;y:number;z:number;velocityX:number;velocityY:number;velocityZ:number;angularSpeed:number;groundedWheels:number;rolloverDisabled:boolean;groundContact:boolean;validPose:boolean;headingValid:boolean}):boolean {
-  return input.validPose&&(input.headingValid||input.rolloverDisabled)
+  return input.validPose
     && [input.x,input.y,input.z,input.velocityX,input.velocityY,input.velocityZ,input.angularSpeed,input.groundedWheels].every(Number.isFinite)
     && Math.hypot(input.velocityX,input.velocityZ)<CONTROL.disabledSpeed
     && Math.abs(input.velocityY)<CONTROL.disabledVerticalSpeed
     && Math.abs(input.angularSpeed)<CONTROL.angularSpeed
-    && (input.groundedWheels>=2||(input.rolloverDisabled&&input.groundContact));
+    && (input.rolloverDisabled
+      ?input.groundContact&&input.groundedWheels<2
+      :input.headingValid&&input.groundedWheels>=2);
 }
 export const initialControl = (): ControlAssessment => ({ status: "uncertain", reason: "等待車輛與道路資料", nodes: 0 });
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -46,8 +52,18 @@ function bounds(polygon:Polygon):Bounds {
 }
 // Only reject clearly separated polygons; close cases use the original exact test.
 const boundsOverlap=(a:Bounds,b:Bounds)=>a.maxX>=b.minX-1e-5&&b.maxX>=a.minX-1e-5&&a.maxZ>=b.minZ-1e-5&&b.maxZ>=a.minZ-1e-5;
+function separatedByEdge(hull:Polygon,other:Polygon):boolean {
+  for(let i=0;i<hull.length;i++){
+    const start=hull[i],end=hull[(i+1)%hull.length];
+    if(other.every(point=>cross(start,end,point)<-1e-8))return true;
+  }
+  return false;
+}
 function intersection(a: Polygon,b: Polygon,ab=bounds(a),bb=bounds(b)): Point | null {
   if(!boundsOverlap(ab,bb))return null;
+  // Convex hulls are counterclockwise. An edge with all opposing
+  // vertices strictly outside separates even rotated, nearly touching hulls.
+  if(separatedByEdge(a,b)||separatedByEdge(b,a))return null;
   for (const p of a) if(inside(p,b)) return p;
   for (const p of b) if(inside(p,a)) return p;
   for(let i=0;i<a.length;i++) for(let j=0;j<b.length;j++) {
@@ -89,9 +105,28 @@ export function controlRoadGeometry(sections: readonly RoadSection[]) {
     walls: [[section.startLeft,section.endLeft],[section.startRight,section.endRight]].map(([a,b])=>rectangle({x:(a.x+b.x)/2,z:(a.z+b.z)/2},Math.atan2(b.x-a.x,b.z-a.z),.16,distance(a,b)/2)),
   }));
 }
-type Geometry = ReturnType<typeof controlRoadGeometry>;
+function advancePose(car:ControlCar,ds:number,da:number):ControlCar {
+  return {...car,...advanceArc(car,ds,da/ds,vehiclePhysicsConfig(car.model).rearZ)};
+}
+export type ControlGeometry=ReturnType<typeof controlRoadGeometry>;
+type Geometry=ControlGeometry;
+
+export function sameControlGround(target:ControlCar,car:ControlCar,geometry:Geometry){
+  if(!target.pose||!car.pose||Math.abs(target.pose.y-car.pose.y)>(target.pose.rolloverDisabled?1.5:.35))return false;
+  // Flat connected network floor (including grass), or legacy road sections.
+  const length=distance(target,car);
+  if(length<.01)return false;
+  const middle={x:(target.x+car.x)/2,z:(target.z+car.z)/2};
+  const line=rectangle(middle,Math.atan2(target.x-car.x,target.z-car.z),.01,length/2);
+  if(geometry.some(g=>g.walls.some(w=>intersection(line,w))))return false;
+  for(let i=0;i<=24;i++){
+    const p={x:target.x+(car.x-target.x)*i/24,z:target.z+(car.z-target.z)*i/24};
+    if(!geometry.some(g=>inside(p,g.surface)))return false;
+  }
+  return true;
+}
 const supported=(c:ControlCar)=>!c.pose||c.pose.groundedWheels>=2||c.pose.rolloverDisabled;
-const stationary = (c: ControlCar) => supported(c)&&Math.hypot(c.speed,c.lateralSpeed)<CONTROL.blockerSpeed && Math.abs(c.angularSpeed)<CONTROL.angularSpeed;
+const stationary = (c: ControlCar) => supported(c)&&Math.abs(c.vertical??0)<CONTROL.disabledVerticalSpeed&&Math.hypot(c.speed,c.lateralSpeed)<CONTROL.blockerSpeed && Math.abs(c.angularSpeed)<CONTROL.angularSpeed;
 
 /** A sufficient (not necessary) enclosure certificate. Every vehicle contains
  * this orientation-independent disk. Inflate real obstacles by an INSCRIBED
@@ -138,42 +173,78 @@ export function assessVehicleControl(suspect: ControlCar, blockers: readonly Con
   const blockerShapes=nearby.map(car=>controlFootprint(car));
   const obstacles=[...walls,...blockerShapes.flat()];
   const obstacleBounds=obstacles.map(bounds);
+  // Only obstacles within the search horizon can intersect a sampled chassis.
+  // Keep the full obstacle set for the independent enclosure certificate.
   // An orientation-independent sphere encloses every physical chassis corner,
   // including tilt and the largest search padding. If its square projection is
   // clear, the more costly exact footprint cannot intersect an obstacle.
   const reach=suspect.pose
-    ? Math.max(...chassisShapes(suspect.model).map(s=>Math.hypot(Math.abs(s.position[0])+s.halfExtents[0]+.065,Math.abs(s.position[1])+s.halfExtents[1],Math.abs(s.position[2])+s.halfExtents[2]+.065)))
-    : Math.max(...vehicleColliderStrips(suspect.model).map(s=>Math.hypot(s.halfWidth+.065,Math.abs(s.z)+s.halfLength+.065)));
+    ? Math.max(...chassisShapes(suspect.model).map(s=>Math.hypot(Math.abs(s.position[0])+s.halfExtents[0]+.085,Math.abs(s.position[1])+s.halfExtents[1],Math.abs(s.position[2])+s.halfExtents[2]+.085)))
+    : Math.max(...vehicleColliderStrips(suspect.model).map(s=>Math.hypot(s.halfWidth+.085,Math.abs(s.z)+s.halfLength+.085)));
+  // The search changes yaw and position only. Translate the original projected
+  // hulls after rotating them about the vertical axis; retain the measured tilt.
+  const templates=new Map<number,Polygon[]>();
+  const footprintAt=(car:ControlCar,padding:number)=>{
+    let polygons=templates.get(padding);
+    if(!polygons){
+      polygons=controlFootprint({...suspect,x:0,z:0},padding);
+      templates.set(padding,polygons);
+    }
+    const angle=car.yaw-suspect.yaw,c=Math.cos(angle),s=Math.sin(angle);
+    return polygons.map(p=>p.map(v=>({x:car.x+c*v.x+s*v.z,z:car.z-s*v.x+c*v.z})));
+  };
+  const horizon=CONTROL.escapeDistance+CONTROL.step+reach;
+  const searchArea={minX:suspect.x-horizon,maxX:suspect.x+horizon,minZ:suspect.z-horizon,maxZ:suspect.z+horizon};
+  const nearbyBounds=obstacleBounds.map((extent,index)=>({extent,polygon:obstacles[index]}))
+    .filter(({extent})=>boundsOverlap(searchArea,extent));
   const valid=(car:ControlCar,padding=0)=>{
     if(!local.some(g=>inside(car,g.surface)))return false;
     const envelope={minX:car.x-reach,maxX:car.x+reach,minZ:car.z-reach,maxZ:car.z+reach};
-    if(!obstacleBounds.some(b=>boundsOverlap(envelope,b)))return true;
-    return !controlFootprint(car,padding).some(p=>{
+    const candidates=nearbyBounds.filter(({extent})=>boundsOverlap(envelope,extent));
+    if(!candidates.length)return true;
+    return !footprintAt(car,padding).some(p=>{
       const extent=bounds(p);
-      return obstacles.some((o,i)=>intersection(p,o,extent,obstacleBounds[i]));
+      return candidates.some(candidate=>intersection(p,candidate.polygon,extent,candidate.extent));
     });
   };
   if(!valid(suspect,-.025)) return answer("uncertain","車身接觸／交疊尚在解析，仍在評估");
-  const stable=[...walls,...blockerShapes.flatMap((shapes,index)=>stationary(nearby[index])?shapes:[])];
+  const stable=[...walls,...blockerShapes.flatMap((shapes,index)=>{
+    const car=nearby[index];
+    // A projected shape on another level cannot contribute a wall.
+    return stationary(car)&&(!suspect.pose||!car.pose||Math.abs(car.pose.y-suspect.pose.y)<.35)?shapes:[];
+  })];
   if(hasControlEnclosure(suspect,stable)) return answer("blocked","玩家／警車與實體護欄已封閉出口，穩定控制中");
   // Deterministic bounded hybrid search; each primitive sweeps the entire body.
   // Between searches reuse an exit only after checking this frame's evidence.
   if(maxNodes===0 && previous?.status==='open') return previous;
+  if(maxNodes===0 && previous?.status==='uncertain' && previous.nodes>0)return previous;
   // Padding bounds motion between samples, including the outer turning corner.
+  const spec=vehiclePhysicsConfig(suspect.model);
+  const curvature=Math.tan(spec.maxSteer)/spec.wheelbase;
   const queue=[{car:suspect,first:0,depth:0,priority:0}], seen=new Set<string>(); let nodes=0;
   while(queue.length && nodes<maxNodes) {
     const state=queue.shift()!;nodes++;
     for(const direction of [1,-1]) for(const curve of [0,-1,1]) {
       let car={...state.car}; let clear=true;
       for(let i=0;i<10;i++) {
-        const ds=direction*CONTROL.step/10, da=ds*curve/CONTROL.radius;
-        car={...car,x:car.x-Math.sin(car.yaw+da/2)*ds,z:car.z-Math.cos(car.yaw+da/2)*ds,yaw:car.yaw+da};
-        if(car.pose){const q=car.pose.quaternion,s=Math.sin(da/2),c=Math.cos(da/2);car.pose={...car.pose,quaternion:{x:c*q.x+s*q.z,y:c*q.y+s*q.w,z:c*q.z-s*q.x,w:c*q.w-s*q.y}};}
-        if(!valid(car,.065)) { clear=false;break; }
+        const ds=direction*CONTROL.step/10, da=ds*curve*curvature;
+        const start=car;
+        car=advancePose(start,ds,da);
+        if(!valid(car,.085)) {
+          // Near a bumper, check eight shorter swept intervals. Each midpoint
+          // covers half its interval plus rotation of the furthest corner.
+          if(!valid(car,0)){clear=false;break;}
+          const margin=(Math.abs(ds)+(reach+spec.rearZ)*Math.abs(da))/16+.001;
+          for(let j=0;j<8;j++){
+            const fraction=(j+.5)/8;
+            if(!valid(advancePose(start,ds*fraction,da*fraction),margin)){clear=false;break;}
+          }
+          if(!clear)break;
+        }
       }
       if(!clear) continue;
       const first=state.first || direction;
-      if(distance(car,suspect)>=CONTROL.escapeDistance) return answer("open",first<0?"後方仍可倒車轉出，尚未控制":"前方或側方仍有可行出口，尚未控制",nodes);
+      if(distance(car,suspect)>=CONTROL.escapeDistance) return {...answer("open",first<0?"後方仍可倒車轉出，尚未控制":"前方或側方仍有可行出口，尚未控制",nodes),exit:{x:car.x,z:car.z}};
       const key=`${Math.round(car.x/.4)},${Math.round(car.z/.4)},${Math.round(car.yaw/.15)}`;
       if(!seen.has(key)&&state.depth<18) {
         seen.add(key);
@@ -188,10 +259,109 @@ export function assessVehicleControl(suspect: ControlCar, blockers: readonly Con
       }
     }
   }
-  return answer("uncertain",nearby.some(c=>!stationary(c))?"封鎖車仍在移動，不能視為穩定障礙":"暫時受阻，尚無完整封鎖證據；仍在評估",nodes);
+  const noFirstStep=nodes===1&&queue.length===0;
+  return {...answer("uncertain",nearby.some(c=>!stationary(c))?"封鎖車仍在移動，不能視為穩定障礙":nodes===1&&queue.length===0?"前後皆無足夠空間完成一步轉向，仍待確認能否小幅挪出":"暫時受阻，尚無完整封鎖證據；仍在評估",nodes),noFirstStep};
 }
 
-export function advanceControlTimers(previous:{heldFor:number;disabledFor:number}, assessment:ControlAssessment, driveable:boolean, speed:number, dt:number, paused=false, disabledSettled=false) {
+
+// Short-range evidence applies only to two different stationary police vehicles.
+// A failed search, an empty route or a stopped driver never starts this timer.
+export const PRACTICAL_HOLD = 4;
+export interface PracticalControl {
+  seconds:number;
+  front:string;
+  rear:string;
+  anchors:Pick<ControlCar,'x'|'z'|'yaw'>[];
+  travel:number;
+  last:Point;
+}
+function stableGuard(car:ControlCar) {
+  const pose=car.pose;
+  return pose && pose.headingValid && !pose.rolloverDisabled && pose.groundedWheels>=3 &&
+    pose.tilt<.12 && Math.abs(car.vertical??0)<CONTROL.disabledVerticalSpeed &&
+    Math.hypot(car.speed,car.lateralSpeed)<.2 && Math.abs(car.angularSpeed)<CONTROL.angularSpeed;
+}
+
+// A barrier at a signed rear-axle displacement cuts every continuous path
+// reaching it, not just a few constant steering commands. path >= displacement
+// also bounds yaw and lateral drift during a short counter-move. Use the whole
+// healthy steering envelope even on a damaged chassis.
+function limitsTravel(car:ControlCar,guard:ControlCar,direction:number) {
+  const {rearZ,wheelbase,maxSteer}=vehiclePhysicsConfig(car.model);
+  const axle=drivingPoint(car,0,-rearZ);
+  const barrier=controlFootprint(guard);
+  const boundsByStrip=barrier.map(bounds);
+  // Try bumper faces first. The other strips still participate when angled.
+  const bumper=relativePosition(guard,car).forward>0?0:2;
+  const order=[bumper,1,2-bumper,3];
+  return (travel:number,path=travel)=>{
+    const yawLimit=path*Math.tan(maxSteer)/wheelbase;
+    const end=drivingPoint({...axle,yaw:car.yaw},0,travel*direction);
+    // Integral of heading error <= path²*k/2. Every chassis corner is
+    // within 4m of the axle. Erode for a half-bin and solver tolerance.
+    const strips=controlFootprint(car,-(path*yawLimit/2+4*yawLimit/48+.006));
+    if(direction<0)strips.reverse();
+    for(let bin=0;bin<=48;bin++){
+      const angle=(bin%2?1:-1)*(24-Math.floor(bin/2))*yawLimit/24;
+      const c=Math.cos(angle),s=Math.sin(angle);
+      const hits=strips.some(strip=>{
+        const rotated=strip.map(p=>({
+          x:end.x+c*(p.x-axle.x)+s*(p.z-axle.z),
+          z:end.z-s*(p.x-axle.x)+c*(p.z-axle.z),
+        }));
+        const extent=bounds(rotated);
+        // SAT alone suffices here. Only the winding proof needs a witness point.
+        for(const i of order){
+          if(barrier[i]&&boundsOverlap(extent,boundsByStrip[i])&&
+            !separatedByEdge(rotated,barrier[i])&&!separatedByEdge(barrier[i],rotated))return true;
+        }
+        return false;
+      });
+      if(!hits)return false;
+    }
+    return true;
+  };
+}
+
+function restrictsReversal(first:ReturnType<typeof limitsTravel>,opposite:ReturnType<typeof limitsTravel>){
+  // Establish an upper bound on free play in the first direction, then
+  // challenge the opposite barrier after taking up ALL that slack.
+  const stride=.19;
+  let lo=0,hi=stride;
+  if(!first(hi))return false;
+  for(let i=0;i<6;i++){
+    const mid=(lo+hi)/2;
+    if(first(mid))hi=mid;else lo=mid;
+  }
+  return opposite(stride-hi,stride+hi);
+}
+
+export function stepPracticalControl(previous:PracticalControl|undefined,assessment:ControlAssessment,
+  suspect:ControlCar,police:readonly ControlCar[],dt:number,due:boolean):PracticalControl|undefined {
+  if(assessment.status!=='uncertain'||!assessment.noFirstStep||!stableGuard(suspect))return;
+  const eligible=police.filter(car=>car.id&&car.available!==false&&car.model!=='suspect'&&stableGuard(car)&&
+    distance(car,suspect)<6&&Math.abs(car.pose!.y-suspect.pose!.y)<.3);
+  const continuing=previous&&{...previous,seconds:Math.abs(previous.seconds+dt-PRACTICAL_HOLD)<1e-12?PRACTICAL_HOLD:previous.seconds+dt,
+    travel:previous.travel+distance(previous.last,suspect),last:{x:suspect.x,z:suspect.z}};
+  if(continuing){
+    const actors=[suspect,...[continuing.front,continuing.rear].map(id=>eligible.find(c=>c.id===id))];
+    if(continuing.travel>.12||actors.some((car,i)=>{
+      const anchor=continuing.anchors[i];
+      return !car||distance(car,anchor)>.06||Math.abs(Math.sin((car.yaw-anchor.yaw)/2))>.012;
+    }))return;
+  }
+  if(!due)return continuing;
+  const guards=(direction:number,id?:string)=>eligible.filter(g=>(!id||id===g.id)&&
+    direction*relativePosition(suspect,g).forward>0).sort((a,b)=>a.id!.localeCompare(b.id!));
+  for(const front of guards(1,previous?.front))for(const rear of guards(-1,previous?.rear)){
+    if(front.id===rear.id)continue;
+    const forward=limitsTravel(suspect,front,1),reverse=limitsTravel(suspect,rear,-1);
+    if(!restrictsReversal(forward,reverse)||!restrictsReversal(reverse,forward))continue;
+    return continuing??{front:front.id!,rear:rear.id!,seconds:0,travel:0,last:{x:suspect.x,z:suspect.z},
+      anchors:[suspect,front,rear].map(({x,z,yaw})=>({x,z,yaw}))};
+  }
+}
+export function advanceControlTimers(previous:{heldFor:number;disabledFor:number}, assessment:ControlAssessment, driveable:boolean, speed:number, dt:number, paused=false, confirmedBy?:string) {
   if(paused) return {...previous};
-  return {heldFor:assessment.status==="blocked"?previous.heldFor+dt:0,disabledFor:!driveable&&disabledSettled&&Number.isFinite(speed)&&speed<CONTROL.disabledSpeed?previous.disabledFor+dt:0};
+  return {heldFor:driveable&&assessment.status==="blocked"?previous.heldFor+dt:0,disabledFor:!driveable&&confirmedBy&&Number.isFinite(speed)&&speed<CONTROL.disabledSpeed?previous.disabledFor+dt:0};
 }

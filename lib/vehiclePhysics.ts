@@ -3,11 +3,14 @@ import { QueryFilterFlags } from '@dimforge/rapier3d-compat';
 import type { VehicleDamage } from '../types/game.ts';
 import { vehiclePhysicsConfig, WHEEL_QUERY_GROUPS, type PhysicsVehicleKind } from './vehiclePhysicsConfig.ts';
 import { readVehicleFrame, snapshotFromFrame, type VehicleFrame } from './vehiclePose.ts';
-import { pristineDamage, vehicleCanContinue } from './vehicleDamage.ts';
+import {vehicleCapability,vehicleDragAcceleration,type Surface} from './vehicleCapability.ts';
+export {maximumWheelSteering,vehicleDragAcceleration} from './vehicleCapability.ts';
+import { pristineDamage } from './vehicleDamage.ts';
 import { makeRolloverState, updateRollover, type RolloverState } from './vehicleRollover.ts';
 
 export interface VehiclePedals { throttle:number; brake:number; steer:number; gear:1|-1 }
 export interface VehiclePhysics {
+  pedals?:VehiclePedals; surfaces:Surface[]; ability?:ReturnType<typeof vehicleCapability>;
   body:RigidBody; world:World; controller:DynamicRayCastVehicleController;
   config:ReturnType<typeof vehiclePhysicsConfig>; lastYaw:number; wheelSteering:number;
   groundedWheels:number; groundContact:boolean; disposed:boolean; disabled:boolean; rollover:RolloverState;
@@ -28,7 +31,7 @@ export function createVehiclePhysics(world:World,body:RigidBody,kind:PhysicsVehi
     controller.setWheelMaxSuspensionTravel(i,config.suspension.maxTravel);
     controller.setWheelMaxSuspensionForce(i,config.massKg*9.81*2);
   }
-  const vehicle={body,world,controller,config,lastYaw:0,wheelSteering:0,groundedWheels:0,groundContact:false,disposed:false,disabled:false,rollover:makeRolloverState(),wheelContact:[false,false,false,false],wheelFriction:[NaN,NaN,NaN,NaN],sideStiffness:NaN,suspensionLengths:Array(4).fill(config.suspension.restLength) as number[]};
+  const vehicle:VehiclePhysics={surfaces:Array(4).fill("unknown"),body,world,controller,config,lastYaw:0,wheelSteering:0,groundedWheels:0,groundContact:false,disposed:false,disabled:false,rollover:makeRolloverState(),wheelContact:[false,false,false,false],wheelFriction:[NaN,NaN,NaN,NaN],sideStiffness:NaN,suspensionLengths:Array(4).fill(config.suspension.restLength) as number[]};
   registered.set(body,vehicle);return vehicle;
 }
 export function getVehiclePhysics(body:RigidBody) {return registered.get(body);}
@@ -36,25 +39,22 @@ export function removeVehiclePhysics(vehicle:VehiclePhysics) {
   if(vehicle.disposed)return;
   vehicle.world.removeVehicleController(vehicle.controller);vehicle.disposed=true;registered.delete(vehicle.body);
 }
-export function maximumWheelSteering(kind:PhysicsVehicleKind,speed:number) {
-  const maximum=vehiclePhysicsConfig(kind).maxSteer;
-  // Input assistance limits wheel demand; tyres still determine actual yaw/slip.
-  return maximum/(1+(Math.abs(speed)/14)**1.5);
-}
-export function vehicleDragAcceleration(speed:number) {return .04*Math.abs(speed)+.004*speed*speed;}
-export function stepVehiclePhysics(vehicle:VehiclePhysics,input:VehiclePedals,grip=1,damage:VehicleDamage=pristineDamage(),dt=1/60,observed?:VehicleFrame) {
+export function stepVehiclePhysics(vehicle:VehiclePhysics,input:VehiclePedals,grip=1,damage:VehicleDamage=pristineDamage(),dt=1/60,observed?:VehicleFrame,capability?:ReturnType<typeof vehicleCapability>) {
   if(vehicle.disposed)return;
+  vehicle.pedals={...input};
   const {body,controller:c,config:p}=vehicle,f=observed??readVehicleFrame(body,vehicle.lastYaw);vehicle.lastYaw=f.yaw;
-  const speed=f.bodyForwardSpeed,enabled=!vehicle.disabled&&vehicleCanContinue(damage);
-  const steer=clamp(input.steer,-1,1)*maximumWheelSteering(p.kind,speed)*damage.steering*damage.alignment;
+  const speed=f.bodyForwardSpeed;
+  const ability=capability??vehicleCapability(p.kind,speed,damage,grip,vehicle.surfaces,vehicle.disabled);
+  vehicle.ability=ability;
+  const steer=clamp(input.steer*ability.authority+ability.pull,ability.left,ability.right);
   const steeringChanged=steer!==vehicle.wheelSteering;
   vehicle.wheelSteering=steer;
-  const limit=(input.gear===-1?8:p.maxSpeed)*(.52+damage.engine*.48),cap=clamp((limit-Math.max(0,speed*input.gear))/3,0,1);
-  const force=enabled?clamp(input.throttle,0,1)*p.massKg*p.acceleration*(.42+.58*damage.engine)*cap*input.gear:0;
-  const health=[damage.frontLeftGrip,damage.frontRightGrip,damage.rearLeftGrip,damage.rearRightGrip];
-  const sideStiffness=p.sideStiffness*(.45+.55*damage.alignment);
+  const limit=input.gear===-1?ability.reverseLimit:ability.forwardLimit;
+  const cap=clamp((limit-Math.max(0,speed*input.gear))/3,0,1);
+  const force=clamp(input.throttle,0,1)*p.massKg*ability.accel*cap*input.gear;
+  const {sideStiffness}=ability;
   for(let i=0;i<4;i++) {
-    const friction=p.frictionSlip*grip*(.35+.65*health[i]);
+    const friction=ability.friction[i];
     // Rapier 0.19.2's native straight-line longitudinal demand is not always
     // clipped by frictionSlip (verified even at .001). Bound wheel demand by
     // the last measured normal load, without applying an extra body impulse.
@@ -68,10 +68,20 @@ export function stepVehiclePhysics(vehicle:VehiclePhysics,input:VehiclePedals,gr
   }
   vehicle.sideStiffness=sideStiffness;
   // Aerodynamic/rolling approximation is a force, never a velocity/yaw clamp.
-  const drag=vehicleDragAcceleration(f.planarSpeed)*body.mass()*dt;
+  const resistance=ability.rolling*Math.min(1,f.planarSpeed/.8);
+  const drag=Math.min(f.planarSpeed,(vehicleDragAcceleration(f.planarSpeed)+resistance)*dt)*body.mass();
   if(f.planarSpeed>.001)body.applyImpulse({x:-f.velocityX/f.planarSpeed*drag,y:0,z:-f.velocityZ/f.planarSpeed*drag},true);
   c.updateVehicle(dt,QueryFilterFlags.EXCLUDE_SENSORS,WHEEL_QUERY_GROUPS);
-  vehicle.groundedWheels=0;for(let i=0;i<4;i++){vehicle.wheelContact[i]=c.wheelIsInContact(i);vehicle.suspensionLengths[i]=c.wheelSuspensionLength(i)??0;if(vehicle.wheelContact[i])vehicle.groundedWheels++;}
+  vehicle.groundedWheels=0;
+  for(let i=0;i<4;i++){
+    const contact=c.wheelIsInContact(i);
+    vehicle.wheelContact[i]=contact;
+    vehicle.suspensionLengths[i]=c.wheelSuspensionLength(i)??0;
+    if(!contact){vehicle.surfaces[i]='air';continue;}
+    vehicle.groundedWheels++;
+    const ground=c.wheelGroundObject(i);
+    vehicle.surfaces[i]=!ground?'unknown':(ground.collisionGroups()>>>16)&8?'grass':'road';
+  }
 }
 /** Run after the solver, so suspension rays alone cannot prove a roof is grounded. */
 export function sampleVehiclePhysics(vehicle:VehiclePhysics,dt:number,observed?:VehicleFrame) {

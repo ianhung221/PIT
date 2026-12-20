@@ -6,7 +6,7 @@ import { CuboidCollider, ConvexHullCollider, RigidBody } from '@react-three/rapi
 import * as THREE from 'three';
 import type { RoadNetwork } from '@/lib/roadNetwork';
 import { networkGeometry,networkGroundSections,networkSupportShapes,roadStrip } from '@/lib/networkGeometry';
-import { ROAD_SURFACE_Y, SHOULDER_SURFACE_Y, GROUND_COLLISION_GROUPS, BARRIER_COLLISION_GROUPS } from '@/lib/groundPhysics';
+import { ROAD_SURFACE_Y, SHOULDER_SURFACE_Y, GRASS_GROUPS, OBJECT_GROUPS, GROUND_COLLISION_GROUPS, BARRIER_COLLISION_GROUPS } from '@/lib/groundPhysics';
 import type { RoadSection } from '@/lib/roadGeometry';
 import type { CarSnapshot } from '@/types/game';
 
@@ -42,10 +42,10 @@ export const NetworkWorld=memo(function NetworkWorld({network,weather='clear',ca
  useEffect(()=>()=>{meshes.road.dispose();meshes.ground.dispose();meshes.markings.dispose();},[meshes]);
  const b=network.bounds,cx=(b.minX+b.maxX)/2,cz=(b.minZ+b.maxZ)/2,hx=(b.maxX-b.minX)/2+20,hz=(b.maxZ-b.minZ)/2+20;
  const collision=useMemo(()=><RigidBody type="fixed" colliders={false} name="network-collision">
-   <CuboidCollider args={[hx,.5,hz]} position={[cx,SHOULDER_SURFACE_Y-.5,cz]} collisionGroups={GROUND_COLLISION_GROUPS}/>
+   <CuboidCollider args={[hx,.5,hz]} position={[cx,SHOULDER_SURFACE_Y-.5,cz]} collisionGroups={GRASS_GROUPS}/>
    {supports.map((s,i)=>s.halfSize?<CuboidCollider key={geometry.surfaces[i].id} args={s.halfSize} position={[s.position[0],s.position[1]-.1,s.position[2]]} collisionGroups={GROUND_COLLISION_GROUPS} friction={.7} restitution={.02}/>:<ConvexHullCollider key={geometry.surfaces[i].id} args={[s.vertices]} position={s.position} collisionGroups={GROUND_COLLISION_GROUPS} friction={.7} restitution={.02}/>)}
    {geometry.walls.map(w=><CuboidCollider key={w.id} args={[w.halfX,w.height/2,w.halfZ]} position={[w.x,SHOULDER_SURFACE_Y+w.height/2,w.z]} collisionGroups={BARRIER_COLLISION_GROUPS} friction={.74} restitution={.06}/>)}
-   {network.objects.map(o=><CuboidCollider key={o.id} args={[o.halfX,o.height/2,o.halfZ]} position={[o.x,SHOULDER_SURFACE_Y+o.height/2,o.z]} collisionGroups={BARRIER_COLLISION_GROUPS} friction={.74} restitution={.06}/>)}
+   {network.objects.map(o=><CuboidCollider key={o.id} args={[o.halfX,o.height/2,o.halfZ]} position={[o.x,SHOULDER_SURFACE_Y+o.height/2,o.z]} collisionGroups={OBJECT_GROUPS} friction={.74} restitution={.06}/>)}
   </RigidBody>,[geometry,supports,network,hx,hz,cx,cz]);
  return <group name="network-world">
   <mesh geometry={meshes.ground} receiveShadow><meshStandardMaterial color={weather==='snow'?'#c4cbca':'#344731'}/></mesh>
