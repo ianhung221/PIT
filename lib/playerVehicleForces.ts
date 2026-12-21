@@ -21,8 +21,12 @@ export function applyPlayerForces(player:RapierRigidBody,frame:DrivingFrame,driv
   driving.vehicleStatus=playerVehicleStatus(damage);
   driving.physics={groundedWheels:core.groundedWheels,tilt:physicalFrame.tilt,wheelSteering:core.wheelSteering,rolloverDisabled:core.disabled};
   if(core.disabled)driving.vehicleStatus={...driving.vehicleStatus,driveable:false,reason:'穩定翻覆：動力不可用；P 暫停後可返回設定，練習場可重設'};
-  stepPlayerDriving(driving,{throttle,brake,steer},frame.forwardSpeed,ability.forwardLimit,ability.accel,canDrive,dt,ability.rolling);
+  stepPlayerDriving(driving,{throttle,brake,steer},frame.forwardSpeed,ability.forwardLimit,ability.accel,canDrive,dt,ability.rolling,frame.lateralSpeed);
   const pedals:VehiclePedals={throttle:driving.throttle,brake:0,steer:driving.steering,gear:1};
+  // Gentle pedal-off stop below walking pace. Wheel impulses remain traction limited.
+  if(driving.handbrake) pedals.brake=1;
+  else if(!throttle&&!brake&&!driving.cruise&&!driving.throttle)
+    pedals.brake=.03*Math.min(1,Math.max(0,2-physicalFrame.planarSpeed));
   if(brake){
     pedals.throttle=0;
     if(!canDrive||frame.forwardSpeed>.8)pedals.brake=1;

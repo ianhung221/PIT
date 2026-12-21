@@ -304,3 +304,26 @@ test('640F: complete a short front crawl beside a parked SUV, stop for a moving 
     assert.ok(r.practical.seconds>=4);
   }finally{sim.dispose();}
 });
+
+test('64BF physical parking drift permits four seconds only with both guards',async()=>{
+ const {makePlayerDriving}=await import('../lib/playerDriving.ts');
+ const {applyPlayerForces}=await import('../lib/playerVehicleForces.ts');
+ const f=physicalWorld(),d=makePlayerDriving(),body=f.vehicle.body;
+ try{
+  for(let i=0;i<120;i++)f.step();
+  const z=body.translation().z,closed=scene(),open=scene();
+  body.setLinvel({x:0,y:0,z:-.27},true);
+  d.commands.push('toggle');
+  let result=null;
+  for(let i=0;i<300;i++){
+   applyPlayerForces(body,readVehicleFrame(body,0),d,pristineDamage(),new Set(),'patrol',1,dt);
+   f.world.step();
+   const frame=readVehicleFrame(body,0);
+   const guard={...p,x:p.x+(frame.z-z)*Math.sin(p.yaw),z:p.z+(frame.z-z)*Math.cos(p.yaw),speed:frame.forwardSpeed};
+   assert.ok(d.handbrake);
+   result??=step(closed,s,[guard,u]);
+   assert.equal(step(open,s,[guard]),null);
+  }
+  assert.equal(result,'practical');
+ }finally{f.dispose();}
+});

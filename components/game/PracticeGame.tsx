@@ -89,8 +89,8 @@ export function PracticeGame({config,onExit}:{config:PracticeConfig;onExit:()=>v
       <PlayerStatus driving={hud.driving} details={details}/>
       <div className="diagnostic-toggles"><label><input type="checkbox" checked={details} onChange={e=>setDetails(e.target.checked)}/> 詳細量測</label><label><input type="checkbox" checked={zones} onChange={e=>setZones(e.target.checked)}/> 接觸區域提示</label></div>
     </section>
-    <div className="practice-driving"><strong>{Math.round(hud.player.speed*3.6)} km/h</strong><span>經過 {hud.elapsed.toFixed(1)}s · 無倒數</span><span>油門 {Math.round(hud.driving.throttle*100)}% · {hud.driving.cruise?`巡航 ${Math.round(hud.driving.target)} km/h`:'巡航關閉'}</span><small>{hud.driving.reason}</small>
-      <div><button disabled={paused} onClick={()=>runtime.current.driving.commands.push('toggle')}>F 巡航</button><button disabled={paused||!hud.driving.cruise} onClick={()=>runtime.current.driving.commands.push('down')}>[ −5</button><button disabled={paused||!hud.driving.cruise} onClick={()=>runtime.current.driving.commands.push('up')}>] +5</button><button onClick={reset}>重設練習</button></div>
+    <div className="practice-driving"><strong>{Math.round(hud.player.speed*3.6)} km/h</strong><span>經過 {hud.elapsed.toFixed(1)}s · 無倒數</span><span>油門 {Math.round(hud.driving.throttle*100)}% · {hud.driving.handbrake ? "手煞車已啟用" : hud.driving.cruise ?`巡航 ${Math.round(hud.driving.target)} km/h`:'巡航關閉'}</span><small>{hud.driving.reason}</small>
+      <div><button disabled={paused} onClick={()=>runtime.current.driving.commands.push('toggle')} aria-pressed={hud.driving.cruise||hud.driving.handbrake}>F 巡航／手煞車</button><button disabled={paused||!hud.driving.cruise} onClick={()=>runtime.current.driving.commands.push('down')}>[ −5</button><button disabled={paused||!hud.driving.cruise} onClick={()=>runtime.current.driving.commands.push('up')}>] +5</button><button onClick={reset}>重設練習</button></div>
     </div>
     <div className="game-controls">↑ 漸進油門 · ↓ 煞車／倒車 · ← → 轉向 · P 暫停 · 後方追蹤視角</div>
     {paused&&<div className="result-overlay"><section className="result-card practice-modal">

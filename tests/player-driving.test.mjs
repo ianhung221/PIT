@@ -133,3 +133,39 @@ test('production player forces keep all models cruising within 3 km/h after 8 se
   }
   t.diagnostic(`Largest settled cruise error: ${JSON.stringify(peak)} km/h`);
 });
+
+test('F parking brake gates, mutually exclusive modes and release',()=>{
+ for(const speed of [-2,0,2])for(const cause of ['toggle','contact','reset','gas','reverse']){
+  const s=makePlayerDriving(),tick=(input=neutral)=>stepPlayerDriving(s,input,speed/3.6,40,12,true,1/60);
+  s.commands.push('toggle');tick();tick();assert.ok(s.handbrake&&!s.cruise);
+  if(cause==='toggle')s.commands.push('toggle');
+  if(cause==='reset')resetPlayerDriving(s,'reset');
+  s.touching=cause==='contact';tick({throttle:cause==='gas',brake:cause==='reverse',steer:0});
+  assert.ok(!s.handbrake&&!s.cruise);
+ }
+ for(const speed of [-3,2.01,9,10]){
+  const s=makePlayerDriving();s.commands.push('toggle');
+  stepPlayerDriving(s,neutral,speed/3.6,40,12,true,1/60);
+  assert.equal(s.handbrake,false);assert.equal(s.cruise,speed===10);
+ }
+});
+test('neutral coast and parking brake settle on physical wheels in both directions',async t=>{
+ await RAPIER.init();
+ for(const hold of [false,true])for(const sign of [-1,1]){
+  const f=physicalWorld(),s=makePlayerDriving(),body=f.vehicle.body;settle(f);
+  body.setLinvel({x:0,y:0,z:sign*(hold?1.95:1)/3.6},true);
+  if(hold)s.commands.push('toggle');
+  let anchor;
+  for(let i=0;i<600;i++){
+   const frame=playerStep(f,s,'patrol');assert.equal(s.handbrake,hold);
+   if(i===120)anchor=frame.z;
+   if(i>=120){assert.ok(frame.planarSpeed<.001);assert.ok(Math.abs(frame.z-anchor)<.001);}
+  }
+  t.diagnostic(JSON.stringify({hold,sign,z:body.translation().z}));
+  if(hold){
+   body.applyImpulse({x:0,y:0,z:body.mass()*3},true);
+   assert.ok(playerStep(f,s,'patrol').planarSpeed>1);
+  }
+  f.dispose();
+ }
+});

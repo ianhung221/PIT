@@ -313,8 +313,8 @@ export function PitGameV2({ config, onExit }: { config: MissionConfig; onExit: (
       <span>{Math.round(hud.speed * 3.6)}</span><small>KM/H</small>
       <i style={{ "--speed": Math.min(100, hud.speed / VEHICLES[config.vehicle].maxSpeed * 100) + "%" } as React.CSSProperties} />
       {result === "playing" && <div className="driving-controls">
-        <div>油門 {Math.round(hud.driving.throttle*100)}% · {hud.driving.cruise ? `巡航 ${Math.round(hud.driving.target)} km/h` : "巡航關閉"}</div>
-        <button onClick={() => runtime.current.driving.commands.push("toggle")} aria-pressed={hud.driving.cruise}>F 巡航</button>
+        <div>油門 {Math.round(hud.driving.throttle*100)}% · {hud.driving.handbrake ? "手煞車已啟用" : hud.driving.cruise ? `巡航 ${Math.round(hud.driving.target)} km/h` : "巡航關閉"}</div>
+        <button onClick={() => runtime.current.driving.commands.push("toggle")}  aria-pressed={hud.driving.cruise||hud.driving.handbrake}>F 巡航／手煞車</button>
         <button disabled={!hud.driving.cruise} onClick={() => runtime.current.driving.commands.push("down")} aria-label="降低巡航速度">[ −5</button>
         <button disabled={!hud.driving.cruise} onClick={() => runtime.current.driving.commands.push("up")} aria-label="提高巡航速度">] +5</button>
         <div className="driving-reason">{hud.driving.reason}</div>
